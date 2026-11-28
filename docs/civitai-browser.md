@@ -1112,3 +1112,14 @@ to its existing durable outbox. Collection creation and subsequent
 bookmarks are ordered by the new collection ID. If a creation attempt
 returned an ambiguous result, the action is retained and is never blindly
 repeated. Upstream social writes are performed by the PC with the existing API governor.
+
+## Manual tag votes
+
+Browse records each tag vote locally and updates the displayed weight at
+once. The existing weight increments apply on the media sheet and on
+Your feed. Each tap restarts a 15-second timer. The client combines the
+votes into one change per tag, preserving the same zero floor as
+individual votes, and sends the changes after the quiet period. Pending
+batches survive a reload and retry after reconnecting. A request receipt
+keeps each batch from being applied twice. Media highlights show the
+last vote on that particular image, while the weight is account-wide.

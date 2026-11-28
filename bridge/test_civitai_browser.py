@@ -129,6 +129,21 @@ class BrowseTests(unittest.TestCase):
         self.assertEqual(self.b.weights('1')['tags']['12'],5);self.assertEqual(self.b.weights('1')['creators'],{})
         self.assertEqual([r for r,_,w in self.api.calls if w],[])
 
+    def test_tag_batch_keeps_floor_order_and_replays_once(self):
+        self.b.remember('1',image())
+        self.b.action(self.act(kind='tag-weight',imageId=1,tagId=12,delta=5))
+        vote=dict(id='12',base=5,delta=-5,floor=5,media=True)
+        batch=self.act(kind='tag-votes',votes=[vote,dict(id='13',name='Glaze',base=0,delta=10,floor=10,media=True)])
+        result=self.b.action(batch)
+        self.assertEqual(result['tagWeights'],{'12':5,'13':10})
+        self.b.action(self.act(kind='tag-votes',votes=[dict(vote,delta=5)]))
+        self.assertEqual(self.b.action(batch),result)
+        self.assertEqual(self.b.weights('1')['tags'],{'12':10,'13':10})
+        self.b.action(self.act(kind='preference',subject='tag',id=12,banned=True))
+        self.b.action(self.act(kind='tag-votes',votes=[dict(vote,delta=5)]))
+        self.assertEqual(self.b.tag_weight_snapshot('1')['tagWeights']['12'],0)
+        self.assertFalse(any(write for _,_,write in self.api.calls))
+
     def test_tag_steps_clamp_hold_zero_retry_and_reactivate(self):
         item=self.b.remember('1',image());self.b.observe('1','reactions',item,3,'1')
         down=self.act(kind='tag-weight',imageId=1,tagId=12,delta=-5)

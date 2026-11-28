@@ -45,6 +45,14 @@ const path=require('node:path');
       sessionStorage.setItem('pc-rows',JSON.stringify(items));
       result={account:'1',items,applied:(data?.changes||[]).map(x=>x.requestId)};
      }
+     if(route==='browse/action'&&data.kind==='tag-votes'){
+      const items=rows();
+      for(const vote of data.votes){
+       const row=items.find(i=>i.id===vote.id);row.offset=row.weight=Math.max(vote.floor,row.weight+vote.delta);
+      }
+      sessionStorage.setItem('pc-rows',JSON.stringify(items));
+      result={tagWeights:Object.fromEntries(items.map(i=>[i.id,i.weight])),tagWeightsAt:Date.now()/1000};
+     }
      if(route==='browse/seen')result={account:'1',seen:[]};
      if(route==='browse/social'){
       const pending=JSON.parse(sessionStorage.getItem('pc-social')||'[]');
@@ -61,8 +69,9 @@ const path=require('node:path');
     })
    };
   });
+  await page.clock.install();
   await page.goto('https://bridge.test');
-  await page.evaluate(async()=>{heartbeat=poll=syncSettings=()=>{};await api('ping');connection(true);navigate('browse');});
+  await page.evaluate(async()=>{heartbeat=poll=syncSettings=()=>{};await api('ping');connection(true);navigate('browse');drawer(false);});
   await page.waitForFunction(()=>calls.some(c=>c.route==='browse/replica')&&document.querySelector('.browseTile'));
   assert.equal(await page.locator('#browseOfflineSetup').count(),0);
   await page.evaluate(()=>{sessionStorage.setItem('pc','off');hardwarePC=false;connection(false);});
@@ -73,28 +82,48 @@ const path=require('node:path');
   await page.getByText('Ceramic jar with carved leaves.',{exact:true}).waitFor();
   await page.locator('.civitaiViewer [data-civi-react="Like"]').click();
   await page.waitForFunction(()=>[...document.querySelectorAll('[data-civi-react="Like"]')].some(b=>b.getAttribute('aria-pressed')==='true'));
+  const upvote=page.locator('.civitaiViewer [data-tag="12"][data-vote="5"]');
+  await upvote.evaluate(button=>{button.click();button.click();button.click();});
+  assert.equal(await page.locator('.civitaiViewer [data-weight-tag="12"] .personalTagWeight').textContent(),'25');
+  assert(await upvote.evaluate(button=>button.classList.contains('selected')));
   await page.locator('.civitaiViewer [data-tag-search="13"]').click();
   await page.locator('.tagBanSubmit').click();
   await page.locator('.civitaiViewer .bannedTag').waitFor();
   await page.locator('.civitaiViewer .civitaiClose').click();
+  await page.evaluate(()=>{
+   const image={id:'44',type:'image',width:300,height:440,credit:'Potter 44',creatorId:'54',path:'model-preview/browse/1/44/thumb',
+    fullPath:'model-preview/browse/1/44/full',tags:[{id:'12',name:'Ceramics'}],resources:[],reactions:[],stats:{},generationDataAvailable:true,detailVersion:2};
+   CivitaiBrowser.open(image,[image]);
+  });
+  await upvote.waitFor();
+  assert.equal(await upvote.evaluate(button=>button.classList.contains('selected')),false);
+  assert.equal(await page.locator('.civitaiViewer [data-weight-tag="12"] .personalTagWeight').textContent(),'25');
+  await page.locator('.civitaiViewer .civitaiClose').click();
   await page.locator('#browseImport').click();
   await page.locator('.weightRow[data-key="tag:12"] [data-adjust="-1"]').click();
-  await page.waitForFunction(()=>document.querySelector('.weightRow[data-key="tag:12"] strong')?.textContent==='9');
+  await page.waitForFunction(()=>document.querySelector('.weightRow[data-key="tag:12"] strong')?.textContent==='24');
   assert.equal(await page.evaluate(()=>calls.filter(c=>c.failed&&['browse/action','browse/social','browse/replica'].includes(c.route)).length),0);
   await page.reload();
-  await page.evaluate(()=>{heartbeat=poll=syncSettings=()=>{};navigate('browse');});
+  await page.evaluate(()=>{heartbeat=poll=syncSettings=()=>{};navigate('browse');drawer(false);});
   await page.getByText(/Standalone Browse/).waitFor();
   await page.locator('#browseImport').click();
-  await page.waitForFunction(()=>document.querySelector('.weightRow[data-key="tag:13"].banned')&&document.querySelector('.weightRow[data-key="tag:12"] strong')?.textContent==='9');
+  await page.waitForFunction(()=>document.querySelector('.weightRow[data-key="tag:13"].banned')&&document.querySelector('.weightRow[data-key="tag:12"] strong')?.textContent==='24');
   await page.evaluate(()=>{sessionStorage.setItem('pc','on');hardwarePC=true;connection(true);});
   await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('pc-rows')||'[]').some(r=>r.banned)&&JSON.parse(sessionStorage.getItem('pc-social')||'[]').some(r=>r.imageId==='43'));
+  await page.clock.fastForward(11000);
+  assert.equal(await page.evaluate(()=>calls.filter(c=>c.data?.kind==='tag-votes').length),0);
+  await page.clock.fastForward(5000);
+  await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('pc-rows')||'[]').some(r=>r.id==='12'&&r.weight===24));
+  const batches=await page.evaluate(()=>calls.filter(c=>c.data?.kind==='tag-votes'));
+  assert.equal(batches.length,1);
+  assert.equal(batches[0].data.votes[0].delta,14);
   const restored=await page.evaluate(()=>({rows:JSON.parse(sessionStorage.getItem('pc-rows')),actions:JSON.parse(sessionStorage.getItem('pc-social'))}));
-  assert.equal(restored.rows.find(r=>r.id==='12').weight,9);
+  assert.equal(restored.rows.find(r=>r.id==='12').weight,24);
   assert.equal(restored.rows.find(r=>r.id==='13').banned,true);
   assert.equal(restored.actions.length,1);
   assert.equal(restored.actions[0].selected,true);
   assert.equal(restored.actions[0].standalone,true);
   assert.deepEqual(errors,[]);
-  console.log('Android Browse view passed direct reads with PC disconnected, app reload, and reconnect replay.');
+  console.log('Android Browse passed rapid votes, per-image highlights, 15-second batching, and reconnect replay.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

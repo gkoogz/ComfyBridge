@@ -147,7 +147,7 @@ const CivitaiBrowser=(()=>{
   }catch{/* Keep the cached image if replacement cannot be fully prepared. */}finally{replacingCache=false;}
  }
  let lastActivity=0,lastActivitySaved=0,suspended=null,pendingCreator=null;
- let personalTags={},personalTagsAt=0,personalTagAccount='';const pendingTagWeights=new Set(),lastTagAdjust=new Map();
+ let personalTags={},personalTagsAt=0,personalTagAccount='';const lastTagAdjust=new Map();
  const emoji={Like:'👍',Heart:'❤️',Laugh:'😂',Cry:'😢'};
  const path=p=>'/'+String(p||'').replace(/^\//,'');
  const button=(label,attrs='')=>'<button '+attrs+'>'+label+'</button>';
@@ -769,6 +769,7 @@ const CivitaiBrowser=(()=>{
   return onlineTask;
  }
  function connectionChanged(value){
+  if(value)scheduleTagVotes();else clearTimeout(tagVoteTimer);
   if(page!=='browse'){
    if(value&&account){replicaChecked=0;socialSoon(0);syncReplica(true).catch(()=>{});flushSeen();}
    return;
@@ -798,7 +799,7 @@ const CivitaiBrowser=(()=>{
   if(account===s.account&&collectionTicket!==collectionRevision&&status?.collectionIndex)s.collectionIndex=status.collectionIndex;
   if(account===s.account&&likeTicket!==likeRevision&&status?.likeIndex)s.likeIndex=status.likeIndex;
   if(account===s.account&&s.likeIndex)for(const item of allItems())item.reactions=[...(s.likeIndex[String(item.id)]||[])];
-  account=s.account;loadSeen();status=s;paintSocialQueue();socialSoon();acceptTagWeights(s);$('#browseHello').textContent='Hello '+s.username;
+  account=s.account;loadSeen();status=s;scheduleTagVotes();paintSocialQueue();socialSoon();acceptTagWeights(s);$('#browseHello').textContent='Hello '+s.username;
   const replica=BrowseReplica.load(scope(),account);
   muted=s.timeouts||muted;
   for(const job of Object.values(replica.misc||{}))if(job.payload.kind==='timeout'){
@@ -1028,12 +1029,13 @@ const CivitaiBrowser=(()=>{
   $('#weightSortLabel').textContent='Sort: '+(view.sort==='alpha'?'Alphabetical':'Weight');
   $('#weightFilterLabel').textContent='Show: '+({both:'Both',creator:'Creators',tag:'Tags'}[view.filter]||'Both');
   for(const id of ['weightActive','weightDisabled','weightBanned'])$('#'+id).replaceChildren();
+  const votes=tagVoteState();
   const items=[...(view.items||[])].filter(i=>(view.filter==='both'||i.kind===view.filter)&&i.name.toLocaleLowerCase().includes((view.search||'').trim().toLocaleLowerCase())).sort((a,b)=>
-   (view.sort==='alpha'?0:b.weight-a.weight)||a.name.localeCompare(b.name,undefined,{sensitivity:'base',numeric:true})||a.kind.localeCompare(b.kind));
+   (view.sort==='alpha'?0:preferenceWeight(b,votes)-preferenceWeight(a,votes))||a.name.localeCompare(b.name,undefined,{sensitivity:'base',numeric:true})||a.kind.localeCompare(b.kind));
   for(const item of items){
    const row=document.createElement('div');
    row.className='weightRow'+(item.banned?' banned':item.disabled?' disabled':'');row.dataset.key=item.kind+':'+item.id;
-   row.innerHTML=button(esc(item.name)+'<small>'+esc(item.kind==='creator'?'Creator':'Tag')+'</small>','class="weightName"')+'<strong>'+((item.disabled||item.banned)?0:item.weight)+'</strong>'+
+   row.innerHTML=button(esc(item.name)+'<small>'+esc(item.kind==='creator'?'Creator':'Tag')+'</small>','class="weightName"')+'<strong>'+preferenceWeight(item,votes)+'</strong>'+
     '<div class="weightVotes">'+button(caretIcon(false),'data-adjust="1" aria-label="Increase weight"')+button(caretIcon(true),'data-adjust="-1" aria-label="Decrease weight"')+'</div>'+
     button(item.disabled?'↶':'×','class="weightRemove" aria-label="'+(item.disabled?'Restore weight':'Unweight')+'" title="'+(item.disabled?'Restore weight':'Hold weight at zero')+'"')+
     button(item.banned?'↶':'💀','class="weightBan" aria-label="'+(item.banned?'Unban':'Ban')+'" title="'+(item.banned?'Unban':'Hide matching media throughout Browse')+'"');
@@ -1050,7 +1052,14 @@ const CivitaiBrowser=(()=>{
      if(view===boundView){paintPreferences();await refreshPreferences();}
     }catch(error){if(view.kind==='preferences'){$('.preferenceError').textContent=error.message;paintPreferences();}}
    }
-   $$('[data-adjust]',row).forEach(b=>{b.disabled=item.disabled||item.banned;b.onclick=()=>change({delta:Number(b.dataset.adjust)});});
+   $$('[data-adjust]',row).forEach(b=>{
+    b.disabled=item.disabled||item.banned;
+    b.onclick=()=>{
+     if(item.kind!=='tag'){change({delta:Number(b.dataset.adjust)});return;}
+     try{$('strong',row).textContent=queueTagVote(item,Number(b.dataset.adjust),false,item.weight);}
+     catch(error){$('.preferenceError').textContent=error.message;}
+    };
+   });
    $('.weightRemove',row).disabled=!!item.banned;
    $('.weightRemove',row).onclick=()=>change({disabled:!item.disabled});
    $('.weightBan',row).onclick=()=>change({banned:!item.banned});
@@ -1265,11 +1274,12 @@ const CivitaiBrowser=(()=>{
  let syncCount=0,syncAccount='',syncDoneTimer;
  function paintSyncIndicator(){
   const el=$('#browseSync'),rows=socialRows(),replica=BrowseReplica.load(scope(),account),
-   count=rows.length+Object.keys(replica.changes||{}).length+Object.keys(replica.misc||{}).length;
+   votes=tagVoteState(), voteIds=new Set([...Object.keys(votes.pending||{}),...(votes.inFlight?.votes||[]).map(v=>v.id)]),
+   count=rows.length+Object.keys(replica.changes||{}).length+Object.keys(replica.misc||{}).length+voteIds.size;
   if(syncAccount!==account){clearTimeout(syncDoneTimer);syncCount=0;syncAccount=account;el.hidden=true;el.classList.remove('synced');}
   if(count){
    clearTimeout(syncDoneTimer);el.hidden=false;el.classList.remove('synced');$('span',el).textContent=count;
-   const retry=rows.some(r=>r.error||Date.now()/1000-r.firstAt>600)||Object.values(replica.misc||{}).some(r=>r.error);
+   const retry=rows.some(r=>r.error||Date.now()/1000-r.firstAt>600)||Object.values(replica.misc||{}).some(r=>r.error)||!!votes.retryAt;
    el.setAttribute('aria-label',count+' changes saved'+(retry?', waiting to retry sync':', awaiting sync'));el.title=el.getAttribute('aria-label');
   }else if(syncCount){
    el.hidden=false;el.classList.add('synced');$('span',el).textContent='✓';el.setAttribute('aria-label','Changes synced');el.title='Changes synced';
@@ -1462,34 +1472,113 @@ const CivitaiBrowser=(()=>{
   $('.viewerCollect',host).onclick=()=>showCollections(item,boundAccount,collections);
 
  }
- function tagWeight(tag){return personalTagAccount===account&&personalTagsAt?Number(personalTags[String(tag.id)]||0):Number(tag.weight||0);}
+ const tagVoteDelay=15000;
+ let tagVoteTimer,tagVoteSending=false;
+ function tagVoteState(){return account?socialLocal(account+':tag-votes'):{};}
+ function baseTagWeight(tag){return personalTagAccount===account&&personalTagsAt?Number(personalTags[String(tag.id)]||0):Number(tag.weight||0);}
+ function queuedTagWeight(id,weight,state){
+  const pending=state.pending?.[id];
+  weight=state.inFlight?.weights[id]??weight;
+  return pending?Math.max(pending.floor,weight+pending.delta):weight;
+ }
+ function tagWeight(tag,state){return queuedTagWeight(String(tag.id),baseTagWeight(tag),state);}
+ function preferenceWeight(item,state){return item.disabled||item.banned?0:item.kind==='tag'?queuedTagWeight(String(item.id),item.weight,state):item.weight;}
+ function queueTagVote(tag,delta,media,base=baseTagWeight(tag)){
+  if(!account)throw Error('Open Browse to confirm your account before voting.');
+  const state=tagVoteState(),id=String(tag.id);
+  state.pending??={};
+  const first=!state.pending[id],start=state.inFlight?.weights[id]??base;
+  const vote=state.pending[id]||{id,name:tag.name,base:start,delta:0,floor:0};
+  vote.delta+=delta;vote.floor=Math.max(0,vote.floor+delta);
+  vote.media=vote.media||media;vote.offline=vote.offline||!connected;
+  state.pending[id]=vote;state.due=Date.now()+tagVoteDelay;
+  saveSocial(state,account+':tag-votes');
+  scheduleTagVotes();if(first)paintSyncIndicator();
+  return queuedTagWeight(id,base,state);
+ }
+ function scheduleTagVotes(){
+  clearTimeout(tagVoteTimer);
+  if(!connected||document.hidden||tagVoteSending||!account)return;
+  const state=tagVoteState();
+  if(!state.inFlight&&!Object.keys(state.pending||{}).length)return;
+  tagVoteTimer=setTimeout(sendTagVotes,Math.max(0,(state.due||0)-Date.now(),(state.retryAt||0)-Date.now()));
+ }
+ async function sendTagVotes(){
+  if(!connected||document.hidden||tagVoteSending||!account)return;
+  const owner=account,pair=scope(),queueKey=owner+':tag-votes',state=tagVoteState();
+  if(Date.now()<Math.max(state.due||0,state.retryAt||0)){scheduleTagVotes();return;}
+  if(!state.inFlight){
+   const votes=Object.values(state.pending||{}).slice(0,100);
+   if(!votes.length)return;
+   const weights={};
+   for(const vote of votes){
+    weights[vote.id]=queuedTagWeight(vote.id,personalTags[vote.id]??vote.base,state);
+    delete state.pending[vote.id];
+   }
+   state.inFlight={requestId:crypto.randomUUID(),votes,weights};
+  }
+  tagVoteSending=true;
+  try{
+   saveSocial(state,queueKey);
+   const {requestId,votes}=state.inFlight;
+   const reply=await api('browse/action',{kind:'tag-votes',account:owner,requestId,votes});
+   if(!reply.tagWeights)throw Error('Tag votes are waiting for the PC to acknowledge them.');
+   if(pair!==scope())return;
+   const current=socialLocal(queueKey);
+   delete current.inFlight;delete current.retryAt;saveSocial(current,queueKey);
+   if(owner===account){
+    acceptTagWeights({account:owner,...reply});
+    if(view.kind==='preferences'&&view.loaded){
+     for(const item of view.items)if(item.kind==='tag'){
+      if(Object.hasOwn(reply.tagWeights,item.id))item.weight=reply.tagWeights[item.id];
+      if(Object.hasOwn(reply.disabled||{},item.id))item.disabled=reply.disabled[item.id];
+     }
+     paintPreferences();
+    }
+    paintSyncIndicator();
+   }
+  }catch{
+   if(pair===scope()){
+    const current=socialLocal(queueKey);
+    current.retryAt=Date.now()+15000;
+    try{saveSocial(current,queueKey);}catch{/* Keep the previously saved batch if storage is full. */}
+    if(owner===account)paintSyncIndicator();
+   }
+  }finally{tagVoteSending=false;scheduleTagVotes();}
+ }
+ function tagHighlightKey(imageId,tagId){return account+':'+imageId+':'+tagId;}
  function acceptTagWeights(data){
   if(!data.tagWeights||!data.account)return;
   if(personalTagAccount!==data.account){personalTagAccount=data.account;personalTagsAt=0;personalTags={};lastTagAdjust.clear();}
   if(Number(data.tagWeightsAt||0)>=personalTagsAt){personalTags=data.tagWeights;personalTagsAt=Number(data.tagWeightsAt)||Date.now()/1000;}
   if(status){status.tagWeights=personalTags;status.tagWeightsAt=personalTagsAt;}
-  for(const item of allItems())for(const tag of item.tags||[])tag.weight=tagWeight(tag);
+  for(const item of allItems())for(const tag of item.tags||[])tag.weight=baseTagWeight(tag);
   $$('.civitaiTagHost').forEach(host=>{if(host.tagItem)paintTags(host,host.tagItem);});
   saveSnapshot();
   try{const saved=JSON.parse(localStorage.getItem(scope())||'null');if(saved?.account===data.account){saved.status.tagWeights=personalTags;saved.status.tagWeightsAt=personalTagsAt;localStorage.setItem(scope(),JSON.stringify(saved));}}catch{}
  }
- function tagHTML(item,selected=new Set()){
+ function tagHTML(item,selected=new Set(),currentOrder=[]){
+  const votes=tagVoteState();
+  const order=new Map(currentOrder.map((id,index)=>[id,index]));
   const chosen=item.chosenBy?.kind==='tags'?item.chosenBy.ids.map(String):[];
-  return '<div class="civitaiTags">'+[...(item.tags||[])].sort((a,b)=>tagWeight(b)-tagWeight(a)||a.name.localeCompare(b.name)).map(t=>{
-   const weight=tagWeight(t),id=String(t.id),banned=(status?.bans||[]).some(r=>r.kind==='tag'&&String(r.id)===id),busy=pendingTagWeights.has(account+':'+id);
+  return '<div class="civitaiTags">'+[...(item.tags||[])].sort((a,b)=>(order.get(String(a.id))??Infinity)-(order.get(String(b.id))??Infinity)||tagWeight(b,votes)-tagWeight(a,votes)||a.name.localeCompare(b.name)).map(t=>{
+   const weight=tagWeight(t,votes),id=String(t.id),banned=(status?.bans||[]).some(r=>r.kind==='tag'&&String(r.id)===id),highlight=lastTagAdjust.get(tagHighlightKey(item.id,id));
    return '<div class="civitaiTag '+(chosen.includes(id)?'chosenSource':'')+(selected.has(id)?' selectedTag':'')+(banned?' bannedTag':'')+'" data-weight-tag="'+esc(id)+'">'+
     button(esc(t.name),'class="tagSearch" data-tag-search="'+esc(id)+'" aria-pressed="'+selected.has(id)+'" aria-label="Select tag '+esc(t.name)+'"')+'<small class="personalTagWeight" title="Your weight">'+weight+'</small>'+
-    button(caretIcon(false),'class="'+(lastTagAdjust.get(id)===5?'selected':'')+'" data-vote="5" data-tag="'+esc(id)+'" aria-label="Add 5 weight to '+esc(t.name)+'" '+(busy||banned?'disabled':''))+
-    button(caretIcon(true),'class="'+(lastTagAdjust.get(id)===-5?'selected':'')+'" data-vote="-5" data-tag="'+esc(id)+'" aria-label="Subtract 5 weight from '+esc(t.name)+'" '+(busy||banned||weight<=0?'disabled':''))+'</div>';
+    button(caretIcon(false),'class="'+(highlight===5?'selected':'')+'" data-vote="5" data-tag="'+esc(id)+'" aria-label="Add 5 weight to '+esc(t.name)+'" '+(banned?'disabled':''))+
+    button(caretIcon(true),'class="'+(highlight===-5?'selected':'')+'" data-vote="-5" data-tag="'+esc(id)+'" aria-label="Subtract 5 weight from '+esc(t.name)+'" '+(banned||weight<=0?'disabled':''))+'</div>';
   }).join('')+'</div>';
  }
  function paintTags(host,item){
-  if(host.tagItem?.id!==item.id)host.tagSelection=new Set();
+  const sameItem=host.tagItem?.id===item.id,votes=tagVoteState();
+  const currentOrder=sameItem&&(votes.inFlight||Object.keys(votes.pending||{}).length)
+   ?$$('[data-weight-tag]',host).map(row=>row.dataset.weightTag):[];
+  if(!sameItem)host.tagSelection=new Set();
   host.tagItem=item;host.tagSelection??=new Set();
   const ids=new Set((item.tags||[]).map(t=>String(t.id)));for(const id of host.tagSelection)if(!ids.has(id))host.tagSelection.delete(id);
   host.classList.toggle('hasTagSelection',host.tagSelection.size>0);
   const unban=[...host.tagSelection].every(id=>(status?.bans||[]).some(r=>r.kind==='tag'&&String(r.id)===id));
-  host.innerHTML='<h2>Tags with algorithm weight</h2>'+tagHTML(item,host.tagSelection)+(host.tagSelection.size?'<div class="tagSelectionActions">'+button(host.tagBanBusy?'<i class="spinner"></i>':(unban?'Unban tag':'Ban Tag'),'class="tagBanSubmit" '+(host.tagBanBusy?'disabled ':'')+'data-unban="'+unban+'"')+button('Search by tag','class="tagSearchSubmit" aria-label="Search by selected tags"')+'</div>':'');
+  host.innerHTML='<h2>Tags with algorithm weight</h2>'+tagHTML(item,host.tagSelection,currentOrder)+(host.tagSelection.size?'<div class="tagSelectionActions">'+button(host.tagBanBusy?'<i class="spinner"></i>':(unban?'Unban tag':'Ban Tag'),'class="tagBanSubmit" '+(host.tagBanBusy?'disabled ':'')+'data-unban="'+unban+'"')+button('Search by tag','class="tagSearchSubmit" aria-label="Search by selected tags"')+'</div>':'');
   wireTags(host,item);
  }
  function wireTags(host,item){
@@ -1514,14 +1603,20 @@ const CivitaiBrowser=(()=>{
    const tags=item.tags.filter(t=>host.tagSelection.has(String(t.id))).sort((a,b)=>Number(a.id)-Number(b.id));
    if(tags.length)showCreatorFeed({subjectKind:'tags',creatorId:tags.map(t=>t.id).join(','),credit:tags.map(t=>t.name).join(' + ')});
   });
-  $$('[data-vote]',host).forEach(b=>b.onclick=async()=>{
-   const key=boundAccount+':'+b.dataset.tag,delta=Number(b.dataset.vote);if(pendingTagWeights.has(key))return;
-   pendingTagWeights.add(key);paintTags(host,item);
+  $$('[data-vote]',host).forEach(b=>b.onclick=()=>{
+   if(account!==boundAccount)return;
+   const {tag:id,vote}=b.dataset,delta=Number(vote);
+   const tag=item.tags.find(t=>String(t.id)===id);
+   if(!tag)return;
    try{
-    const result=await action({account:boundAccount,kind:'tag-weight',imageId:item.id,tagId:b.dataset.tag,delta});
-    if(account!==boundAccount)return;
-    acceptTagWeights({account:boundAccount,...result});lastTagAdjust.set(b.dataset.tag,delta);
-   }catch(e){toast(e.message);}finally{pendingTagWeights.delete(key);if(account===boundAccount&&host.isConnected)paintTags(host,item);}
+    const weight=queueTagVote(tag,delta,true);
+    lastTagAdjust.set(tagHighlightKey(item.id,id),delta);
+    if(lastTagAdjust.size>500)lastTagAdjust.delete(lastTagAdjust.keys().next().value);
+    const row=b.closest('[data-weight-tag]');
+    $('.personalTagWeight',row).textContent=weight;
+    $$('[data-vote]',row).forEach(control=>control.classList.toggle('selected',control===b));
+    $('[data-vote="-5"]',row).disabled=weight<=0;
+   }catch(error){toast(error.message);}
   });
  }
  async function enrich(host,image,fresh=false){
@@ -1813,7 +1908,7 @@ const CivitaiBrowser=(()=>{
  });
  document.addEventListener('click',e=>{if(Date.now()<suppressTap){e.preventDefault();e.stopImmediatePropagation();}},true);
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.fullscreenElement){if(viewer){e.preventDefault();close();}else if(page==='browse'&&back())e.preventDefault();}});
- document.addEventListener('visibilitychange',()=>{document.body.classList.toggle('browseBackgrounded',document.hidden);if(document.hidden)cancelArrivalMotion();else scheduleScrollWork();if(document.hidden){for(const c of mediaControllers.values())c.abort();}if(page==='browse'&&!document.hidden){if(activityAge()>=7200000){render();return;}if(available()){if(connected){refreshStatus(true).catch(()=>{});syncReplica().catch(()=>{});}else resumeOffline();warm();}}});
+ document.addEventListener('visibilitychange',()=>{document.body.classList.toggle('browseBackgrounded',document.hidden);if(document.hidden){cancelArrivalMotion();clearTimeout(tagVoteTimer);}else{scheduleScrollWork();scheduleTagVotes();}if(document.hidden){for(const c of mediaControllers.values())c.abort();}if(page==='browse'&&!document.hidden){if(activityAge()>=7200000){render();return;}if(available()){if(connected){refreshStatus(true).catch(()=>{});syncReplica().catch(()=>{});}else resumeOffline();warm();}}});
  document.addEventListener('pointerdown',activity,{passive:true});document.addEventListener('keydown',activity,{passive:true});document.addEventListener('wheel',activity,{passive:true});document.addEventListener('touchmove',activity,{passive:true});
  return {render,suspend,connectionChanged,launchWarm,pauseMedia,open,close,back,canSwipeBack,beginSwipeBack,moveSwipeBack,endSwipeBack,isOpen:()=>!!viewer,enrich,peek,resourcesHTML,wireResources,promptHTML,parametersHTML,wirePromptCopies};
 })();

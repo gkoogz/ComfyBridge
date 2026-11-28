@@ -6,6 +6,7 @@ foreground browser renews its lease. Reads never create Civitai interactions.
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 import random
 import re
 import sqlite3
@@ -968,12 +969,58 @@ class Browser:
         public['tags'].sort(key=lambda t:(-t['weight'],t['name'].casefold()))
         return dict(account=account,item=public,collections=self.setting(account,'collections',{}).get('items',[]),**snapshot)
 
+    def tag_vote_batch(self, account, token, payload, request_id):
+        votes = payload.get('votes')
+        if not isinstance(votes, list) or not 1 <= len(votes) <= 100:
+            raise ValueError('Send between 1 and 100 tag changes.')
+        rows = {r['id']:r for r in self.preference_rows(account,include_creator_names=False) if r['kind']=='tag'}
+        overrides = self.setting(account,'weight-overrides',{})
+        snapshot = dict(tagWeightsAt=time.time(),tagWeights={tid:row['weight'] for tid,row in rows.items()})
+        seen = set()
+        disabled = {}
+        for vote in votes:
+            if not isinstance(vote,dict):
+                raise ValueError('Invalid tag change.')
+            tid = str(ident(vote.get('id')))
+            if tid in seen:
+                raise ValueError('Send only one change per tag.')
+            seen.add(tid)
+            delta,floor,base = (vote.get(field) for field in ('delta','floor','base'))
+            if (type(delta) is not int or abs(delta)>1000000 or type(floor) is not int or not 0<=floor<=1000000
+                    or type(base) not in (int,float) or not math.isfinite(base) or not 0<=base<=1000000):
+                raise ValueError('Invalid tag change.')
+            row = rows.get(tid,dict(base=0,weight=0,banned=False,disabled=False))
+            key='tag:'+tid
+            change=overrides.get(key,{})
+            # A manual unweight or ban takes precedence over a queued vote.
+            if row['banned'] or (row['disabled'] and not change.get('disabledByVote')):
+                continue
+            current = row['weight']
+            if vote.get('offline') is True and current!=base:
+                weight = max(current, floor, base+delta)
+            else:
+                weight = max(floor,current+delta)
+            media = vote.get('media') is True
+            held_at_zero = weight==0 and (media or row['disabled'])
+            change.update(name=row.get('name') or str(vote.get('name') or 'Tag '+tid)[:200],
+                          offset=weight-row['base'],disabled=held_at_zero,disabledByVote=held_at_zero)
+            change.setdefault('revisions',{}).update(offset=request_id,disabled=request_id)
+            overrides[key]=change
+            snapshot['tagWeights'][tid]=weight
+            disabled[tid]=held_at_zero
+        result=dict(ok=True,disabled=disabled,**snapshot)
+        self.assert_account(account,token)
+        with self.db() as db:
+            db.execute('INSERT OR REPLACE INTO settings VALUES(?,?,?)',(account,'weight-overrides',json.dumps(overrides)))
+            db.execute('UPDATE actions SET state=?,result=? WHERE account=? AND id=?',('done',json.dumps(result),account,request_id))
+        return result
+
     def action(self, payload):
-        me,token=self.account();account=me['id']
+        kind=payload.get('kind')
+        me,token=self.account(cached=kind=='tag-votes');account=me['id']
         if str(payload.get('account'))!=account:raise ValueError('Civitai account changed. Refresh before continuing.')
         request_id=str(uuid.UUID(payload.get('requestId','')))
         body=json.dumps(payload,sort_keys=True)
-        kind=payload.get('kind')
         with self.action_lock:
             with self.db() as db:
                 old=db.execute('SELECT * FROM actions WHERE account=? AND id=?',(account,request_id)).fetchone()
@@ -983,6 +1030,8 @@ class Browser:
                     if kind=='create':raise ValueError('Collection creation was already attempted. Refresh your collections before trying again.')
                 else:db.execute('INSERT INTO actions VALUES(?,?,?,?,?)',(account,request_id,body,'started',''))
             self.assert_account(account,token)
+            if kind=='tag-votes':
+                return self.tag_vote_batch(account,token,payload,request_id)
             if kind=='timeout':
                 uid=str(ident(payload.get('creatorId')))
                 muted=self.timeouts(account)
