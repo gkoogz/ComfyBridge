@@ -110,17 +110,18 @@ final class StandaloneBrowse {
  private void revoked(String pin,String account)throws IOException{
   revokedRevision=revision(pin);revokedPin=pin;file(pin,account).delete();
  }
- JSONObject read(String pin,String account,String operation,JSONObject input)throws Exception{
+ Object read(String pin,String account,String operation,JSONObject input)throws Exception{
   long now=android.os.SystemClock.elapsedRealtime();
   if(now<nextRead)throw new IOException("HTTP 429: Retry in "+((nextRead-now+999)/1000)+" seconds.");
   String route;
   if("images".equals(operation))route="image.getInfinite";
   else if("detail".equals(operation))route="image.getGenerationData";
+  else if("tags".equals(operation))route="tag.getVotableTags";
   else throw new IOException("Unsupported Browse read.");
   String token=load(pin,account);nextRead=now+850;
   JSONObject wrapped=new JSONObject().put("json",input);
   try{return request("trpc/"+route+"?input="+URLEncoder.encode(wrapped.toString(),"UTF-8"),token)
-   .getJSONObject("result").getJSONObject("data").getJSONObject("json");}
+   .getJSONObject("result").getJSONObject("data").get("json");}
   catch(IOException error){
    if(error.getMessage().startsWith("HTTP 401:")){
     revoked(pin,account);throw new IOException("The Civitai key expired or was revoked. Update it on the PC.");

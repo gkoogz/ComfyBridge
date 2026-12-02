@@ -341,6 +341,20 @@ class BrowseTests(unittest.TestCase):
         self.assertNotEqual(recovered['nextCursor'],cursor)
         self.assertFalse(seen.intersection(i['id'] for i in recovered['items']))
 
+    def test_direct_status_returns_cached_personalization_without_upstream_reads(self):
+        self.b.account()
+        self.b.save('1','collections',{'items':[{'id':4,'name':'Ceramics'}]})
+        self.b.save('1','follows',[7])
+        self.b.exposure({'account':'1','viewed':[11,12]})
+        self.b.exposure({'account':'1','viewed':[13]})
+        self.api.calls.clear()
+        result=self.b.status(active=False,direct=True)
+        self.assertEqual(result['account'],'1')
+        self.assertEqual(result['followingIds'],['7'])
+        self.assertEqual(result['collections'][0]['id'],4)
+        self.assertEqual(set(result['seen']),{'11','12','13'})
+        self.assertEqual(self.api.calls,[])
+
     def test_status_renews_only_active_account_cursors(self):
         self.b.status(active=False)
         cursor=self.b.feed({'channel':'mix'})['nextCursor']

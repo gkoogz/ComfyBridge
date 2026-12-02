@@ -123,7 +123,7 @@ const CivitaiBrowser=(()=>{
   const cached=$$('#browseFeed .browseTile[data-restored]');if(!cached.length)return;
   replacingCache=true;const ticket=session,bound=account;
   try{
-   if(Date.now()-cacheCheckAt>15000){
+   if(!directReady()&&Date.now()-cacheCheckAt>15000){
     const r=await api('browse/seen',{account:bound,candidates:cached.map(e=>e.browseItem.id).slice(0,500)});
     if(ticket!==session||r.account!==account)return;cacheCheckAt=Date.now();
     for(const id of r.seen||[])seenPosts.add(String(id));saveSeen();
@@ -144,7 +144,7 @@ const CivitaiBrowser=(()=>{
     feed[index]=item;viewedTiles.unobserve(el);nearDetails.unobserve(el);el.replaceWith(tile(item));stale.splice(stale.indexOf(el),1);unused.splice(unused.indexOf(item),1);queueDetail(item,true);
    }
    if(ticket===session&&view.kind==='mix'){const spaced=spacedArtists(unused,feed);feed.push(...spaced);paintFeed(spaced);saveSnapshot();warm();}
-  }catch{/* Keep the cached image if replacement cannot be fully prepared. */}finally{replacingCache=false;}
+  }catch{/* Keep the cached image if replacement cannot be fully prepared. */}finally{replacingCache=false;checkBottom();}
  }
  let lastActivity=0,lastActivitySaved=0,suspended=null,pendingCreator=null;
  let personalTags={},personalTagsAt=0,personalTagAccount='';const lastTagAdjust=new Map();
@@ -224,7 +224,12 @@ const CivitaiBrowser=(()=>{
    const id=selected.slice('collection:'.length);
    return {account,items:uniqueItems(allItems()).filter(item=>membershipIds(overlaySocial(item).collections).includes(id)),nextCursor:''};
   }
-  if(!connected)return offlineFeed(selected,position,seen);
+  if(directReady()){
+   try{return await directFeed(selected,position,seen);}
+   catch(error){if(!connected||directReady())throw error;}
+  }
+  if(!connected)throw Error('Saved Browse is available. Reconnect to sync the Civitai key.');
+  if(position.startsWith('phone-'))position='';
   try{return await api('browse/feed',{channel:selected,cursor:position,seen:seen.slice(-5000),refresh,bank:selected==='mix',requestId:crypto.randomUUID()});}
   catch(error){
    // Compatibility recovery if the PC is still running an older worker.
@@ -454,7 +459,7 @@ const CivitaiBrowser=(()=>{
   detailRequests.set(key,request);return request;
  }
  function queueDetail(item,priority=false){
-  if(!connected)return;
+  if(!connected&&!directReady())return;
   const old=details.get(detailKey(item?.id));
   if(!item?.id||(old&&(old.result.item.detailVersion===2||Date.now()-old.at<60000))||detailQueue.some(i=>i.id===item.id))return;
   priority?detailQueue.unshift(item):detailQueue.push(item);detailQueue=detailQueue.slice(0,8);runDetails();
@@ -474,7 +479,7 @@ const CivitaiBrowser=(()=>{
   return feed.slice(Math.max(0,tile?feed.findIndex(i=>i.id===tile.browseItem.id):0));
  }
  async function refreshBank(launch=false){
-  if((!launch&&(view.kind!=='mix'||!available()))||!connected||document.hidden||bankBusy||bankUnsupported||Date.now()-bankChecked<8000)return;
+  if(directReady()||(!launch&&(view.kind!=='mix'||!available()))||!connected||document.hidden||bankBusy||bankUnsupported||Date.now()-bankChecked<8000)return;
   bankBusy=true;bankChecked=Date.now();const ticket=session,bound=account;
   try{
    const r=await api('browse/bank',{seen:[...seenPosts].slice(-5000)});
@@ -494,6 +499,7 @@ const CivitaiBrowser=(()=>{
   clearTimeout(launchTimer);launchTimer=setTimeout(async()=>{
    if(!connected||document.hidden)return;
    if(syncing||filling||originalTransfers.size||launchRunning){launchWarm(3000);return;}
+   if(directReady()){if(page==='browse')warm();launchWarm(10000);return;}
    if(page==='browse'){refreshBank().catch(()=>{});warm();launchWarm(10000);return;}
    launchRunning=true;const bound=epoch;
    try{
@@ -521,7 +527,7 @@ const CivitaiBrowser=(()=>{
     // Metadata lookahead costs no upstream request; selection runs on the PC.
     await refreshBank();if(ticket!==session||!backgroundAllowed())return;
     const next=upcoming(),isMix=view.kind==='mix'&&(!viewer||viewer.list===feed);
-    fullWindow=uniqueItems([...next,...(isMix?bankAhead:[])]).filter(i=>!isBanned(i)&&(!isMix||!isMuted(i))).slice(0,isMix?25:12);
+    fullWindow=uniqueItems([...next,...(isMix&&!directReady()?bankAhead:[])]).filter(i=>!isBanned(i)&&(!isMix||!isMuted(i))).slice(0,isMix?25:12);
     registerMedia([...fullWindow,...strip.slice(0,20)]);
     const fullTask=parallelMedia(fullWindow,async item=>{
      if(ticket!==session||revision!==warmRevision||!backgroundAllowed())return;
@@ -537,7 +543,7 @@ const CivitaiBrowser=(()=>{
     }})();
     await Promise.all([fullTask,stripTask]);if(backgroundAllowed())await parallelMedia(fullWindow,async item=>{rememberAvatar(item);try{await avatarURL(item.creatorId);}catch{}});await trimImages();saveSnapshot();runDetails();
     // Explicit subfeeds have one page of lookahead, never a metadata bank.
-    if(view.kind!=='mix'&&view.kind!=='preferences'&&!viewer&&!feedEnded&&!busy&&!refreshing&&upcoming().length<12&&Date.now()>=feedWaitUntil&&emptyPages<2)loadFeed();
+    if(view.kind!=='mix'&&view.kind!=='preferences'&&!viewer&&!feedEnded&&!busy&&!refreshing&&upcoming().length<12&&Date.now()>=feedWaitUntil&&emptyPages<(directReady()?4:2))loadFeed();
    }finally{fullWarmRunning=false;if(available()&&ticket===session)warmTimer=setTimeout(warm,revision===warmRevision?8000:100);}
   },100);
  }
@@ -567,7 +573,12 @@ const CivitaiBrowser=(()=>{
   const ticket=++session;busy=false;stripBusy=false;cursor='';stripCursor='';stripResume=false;feedEnded=false;emptyPages=0;details.clear();detailQueue=[];
   if(view.kind==='mix'){saveSnapshot();flushSeen();}
   // Retain visible/cache content until each replacement request succeeds.
-  try{await refreshStatus(true);if(ticket!==session)return;await Promise.all([loadFeed(true),view.kind==='mix'?loadStrip(true):Promise.resolve()]);}
+  try{
+   if(directReady())refreshStatus(true).catch(()=>{});
+   else await refreshStatus(true);
+   if(ticket!==session)return;
+   await Promise.all([loadFeed(true),view.kind==='mix'?loadStrip(true):Promise.resolve()]);
+  }
   catch(e){handleReadError(e,'status');}
   finally{refreshing=false;$('#browseRefresh')?.classList.remove('refreshing');$('#browsePull')?.classList.remove('refreshing');$('#browsePull')?.style.removeProperty('height');}
  }
@@ -592,40 +603,52 @@ const CivitaiBrowser=(()=>{
  const imagesNear=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){imagesNear.unobserve(e.target);cachedImage(e.target);}}),{rootMargin:'250px'});
  function hydrate(root){root.querySelectorAll('img').forEach(img=>{img.addEventListener('error',()=>{img.classList.add('failed');img.alt='Preview unavailable · tap to retry';},{once:true});imagesNear.observe(img);});}
  function reset(){bankAhead=[];bankChecked=0;bankUnsupported=false;fullWindow=[];feed=[];strip=[];cursor='';stripCursor='';channel='';stripResume=false;emptyPages=0;}
- function offlineReady(){return !!(account&&window.Native?.offlineBrowseReady?.(account));}
- function available(){return page==='browse'&&!document.hidden&&(connected||offlineReady());}
+ function directReady(){return !!(account&&window.Native?.offlineBrowseReady?.(account));}
+ function available(){return page==='browse'&&!document.hidden&&(connected||directReady());}
  function offlineRPC(operation,args){
   return new Promise((resolve,reject)=>{
    const id=++rpcId;pending.set(id,{resolve,reject});
    Native.offlineBrowseRead(id,account,operation,JSON.stringify(args));
   });
  }
- const offlineSessions=new Map();let directReads=Promise.resolve(),lastDirectRead=0;
+ const directSessions=new Map();let directReads=Promise.resolve(),lastDirectRead=0;
  function phoneRead(operation,args){
   const owner=account,pair=scope();
   const request=directReads.then(async()=>{
    await new Promise(resolve=>setTimeout(resolve,Math.max(0,900+lastDirectRead-Date.now())));
-   if(connected||document.hidden||account!==owner||scope()!==pair)throw Error('Browse connection changed.');
+   if(document.hidden||account!==owner||scope()!==pair)throw Error('Browse connection changed.');
    lastDirectRead=Date.now();
-   return offlineRPC(operation,args);
+   const data=await offlineRPC(operation,args);
+   if(account!==owner||scope()!==pair)throw Error('Browse account changed.');
+   return data;
   });
   directReads=request.catch(()=>{});
   return request;
  }
- async function offlineFeed(channel,position,seen){
-  const owner=account;let state=offlineSessions.get(position);
+ async function directFeed(channel,position,seen){
+  const owner=account;let state=directSessions.get(position);
   if(!state||state.account!==owner||state.channel!==channel){
    const id='phone-'+crypto.randomUUID(),rows=BrowseReplica.effective(BrowseReplica.load(scope(),owner));
-   state={id,account:owner,channel,turn:0,sources:BrowseReplica.sources(channel,rows,status?.followingIds).map(s=>({...s,done:false,next:null}))};
-   offlineSessions.set(id,state);
-   while(offlineSessions.size>24)offlineSessions.delete(offlineSessions.keys().next().value);
+   const votes=tagVoteState(),known=new Set();
+   for(const row of rows)if(row.kind==='tag'){
+    row.weight=row.disabled||row.banned?0:queuedTagWeight(String(row.id),personalTags[row.id]??row.weight,votes);known.add(String(row.id));
+   }
+   for(const [id,weight] of Object.entries(personalTags))if(!known.has(id))rows.push({kind:'tag',id,weight:queuedTagWeight(id,weight,votes)});
+   const bans=new Set((status?.bans||[]).map(r=>r.kind+':'+r.id));
+   const eligible=rows.map(r=>({...r,banned:r.banned||bans.has(r.kind+':'+r.id),
+    disabled:r.disabled||r.kind==='creator'&&muted[r.id]?.until>Date.now()/1000}));
+   const follows=(status?.followingIds||[]).filter(id=>!bans.has('creator:'+id)&&!(muted[id]?.until>Date.now()/1000));
+   const loras=(catalog?.listings||[]).filter(i=>i.kind==='loras'&&!i.archived&&/^\d+$/.test(i.versionId));
+   state={id,account:owner,channel,turn:0,sources:BrowseReplica.sources(channel,eligible,follows,status?.curations,loras).map(s=>({...s,done:false,next:null}))};
+   directSessions.set(id,state);
+   while(directSessions.size>24)directSessions.delete(directSessions.keys().next().value);
   }
   const available=state.sources.filter(s=>!s.done);
   if(!available.length)return {account:owner,items:[],nextCursor:''};
   const source=available[state.turn%available.length];
   const raw=await phoneRead('images',{limit:32,sort:'Newest',browsingLevel:31,withMeta:true,withTags:true,include:['tagIds','profilePictures'],
    ...source.filters,...(source.next==null?{}:{cursor:source.next})});
-  if(account!==owner||connected)throw Error('Browse connection changed.');
+  if(account!==owner)throw Error('Browse account changed.');
   state.turn++;source.done=raw.nextCursor==null||raw.nextCursor===source.next;source.next=raw.nextCursor;
   const excluded=new Set(seen.map(String)),items=(raw.items||[]).map(i=>BrowseReplica.normalize(owner,i)).filter(i=>i&&!excluded.has(i.id)&&
    (!source.ids||source.ids.every(id=>i.tags.some(t=>String(t.id)===id)))).map(i=>({...i,standalone:true,chosenBy:source.chosenBy}));
@@ -636,11 +659,23 @@ const CivitaiBrowser=(()=>{
   return {account:owner,items,nextCursor:state.sources.some(s=>!s.done)?state.id:''};
  }
  async function readDetail(item,prefetch){
-  if(connected)return api('browse/detail/'+item.id,prefetch?{prefetch:true}:undefined);
   const owner=account;
-  if(!offlineReady())return {account:owner,item};
-  const generation=await phoneRead('detail',{id:Number(item.id)});
-  return {account:owner,item:{...item,...BrowseReplica.generation(generation)}};
+  if(directReady()){
+   try{
+    const generation=await phoneRead('detail',{id:Number(item.id)});
+    const detail={...item,...BrowseReplica.generation(generation)};
+    if(!prefetch&&(!item.tagsKnown||item.tags?.some(t=>!t.name||t.name==='Tag '+t.id))){
+     try{
+      const tags=await phoneRead('tags',{id:Number(item.id),type:'image'});
+      if(Array.isArray(tags)){detail.tags=tags;detail.tagsKnown=true;}
+     }catch{/* The generation metadata remains useful independently of tag labels. */}
+    }
+    detail.socialComplete=!prefetch||item.tagsKnown&&!item.tags?.some(t=>!t.name||t.name==='Tag '+t.id);
+    return {account:owner,item:detail};
+   }catch(error){if(!connected||directReady())throw error;}
+  }
+  if(connected)return api('browse/detail/'+item.id,prefetch?{prefetch:true}:undefined);
+  return {account:owner,item};
  }
  let replicaTask=null,replicaChecked=0;
  function replicaResult(replica){
@@ -729,7 +764,7 @@ const CivitaiBrowser=(()=>{
  }
  function resumeOffline(){
   if(page!=='browse'||document.hidden||connected||!status)return;
-  if(!offlineReady()){savedNotice('Showing saved Browse. Reconnect to the PC to sync its Civitai key.');return;}
+  if(!directReady()){savedNotice('Showing saved Browse. Reconnect to the PC to sync its Civitai key.');return;}
   if(!$('#browseError')?.textContent||/while connecting|connect to (?:your |the )?pc/i.test($('#browseError').textContent))savedNotice('Standalone Browse · changes sync when the PC reconnects');
   if(view.kind==='mix'&&strip.length<20)loadStrip();
   if(!feed.length)loadFeed();
@@ -759,7 +794,14 @@ const CivitaiBrowser=(()=>{
   const ticket=session;
   onlineTask=(async()=>{
    try{
-    await refreshStatus(true);if(ticket!==session||!connected||!available())return;
+    const refreshingStatus=refreshStatus(true);
+    if(directReady()&&status){
+     $('#browseConnected').hidden=false;
+     if(!feed.length)loadFeed();
+     if(channel&&(!strip.length||stripResume))loadStrip();
+     observeMore();
+    }
+    await refreshingStatus;if(ticket!==session||!connected||!available())return;
     $('#browseConnected').hidden=false;savedNotice();
     if(!strip.length||stripResume)loadStrip();
     if(!feed.length)loadFeed();
@@ -774,8 +816,10 @@ const CivitaiBrowser=(()=>{
    if(value&&account){replicaChecked=0;socialSoon(0);syncReplica(true).catch(()=>{});flushSeen();}
    return;
   }
-  ++session;cursor='';stripCursor='';stripResume=true;busy=false;stripBusy=false;feedEnded=false;emptyPages=0;feedWaitUntil=0;
-  offlineSessions.clear();for(const entry of history){entry.cursor='';entry.feedEnded=false;}
+  if(!directReady()){
+   ++session;cursor='';stripCursor='';stripResume=true;busy=false;stripBusy=false;feedEnded=false;emptyPages=0;feedWaitUntil=0;
+   directSessions.clear();for(const entry of history){entry.cursor='';entry.feedEnded=false;}
+  }
   setTimeout(()=>{
    if(value){replicaChecked=0;socialSoon(0);resumeOnline().then(()=>{syncReplica(true).catch(()=>{});flushSeen();checkBottom();});}
    else resumeOffline();
@@ -788,18 +832,21 @@ const CivitaiBrowser=(()=>{
   el.textContent+=' ›';el.classList.toggle('warning',!!s.error);
  }
  async function refreshStatus(force=false){
-  if(!connected||!available()||(!force&&Date.now()-lastStatus<14000))return;lastStatus=Date.now();
+  const direct=directReady(),bound=epoch,pair=scope();
+  if(!connected||!available()||(!force&&Date.now()-lastStatus<(direct?60000:14000)))return;lastStatus=Date.now();
   let s;const followTicket=followRevision,banTicket=banRevision,collectionTicket=collectionRevision,likeTicket=likeRevision;
-  try{s=await api('browse/status',{cursors:[cursor,stripCursor,...history.map(h=>h.cursor)].filter(Boolean),activityAge:activityAge()/1000});}
+  try{s=await api('browse/status',{cursors:[cursor,stripCursor,...history.map(h=>h.cursor)].filter(Boolean),activityAge:activityAge()/1000,direct});}
   catch(error){if(!/HTTP (404|405)/.test(error.message))throw error;s=await api('browse/status');}
-  await scrollOpportunity();if(!connected||!available())return;
+  await scrollOpportunity();if(!connected||!available()||bound!==epoch||scope()!==pair)return;
   if(account===s.account&&followTicket!==followRevision&&status?.followingIds){s.followingIds=status.followingIds;s.follows=status.follows;}
   if(account&&account!==s.account){reset();details.clear();detailQueue=[];muted={};close();clearFeed();$('#browseCarousel')?.replaceChildren();}
   if(account===s.account&&banTicket!==banRevision)s.bans=status?.bans||[];
   if(account===s.account&&collectionTicket!==collectionRevision&&status?.collectionIndex)s.collectionIndex=status.collectionIndex;
   if(account===s.account&&likeTicket!==likeRevision&&status?.likeIndex)s.likeIndex=status.likeIndex;
   if(account===s.account&&s.likeIndex)for(const item of allItems())item.reactions=[...(s.likeIndex[String(item.id)]||[])];
-  account=s.account;loadSeen();status=s;scheduleTagVotes();paintSocialQueue();socialSoon();acceptTagWeights(s);$('#browseHello').textContent='Hello '+s.username;
+  account=s.account;loadSeen();
+  if(s.seen?.length){for(const id of s.seen)seenPosts.add(String(id));saveSeen();delete s.seen;}
+  status=s;scheduleTagVotes();paintSocialQueue();socialSoon();acceptTagWeights(s);$('#browseHello').textContent='Hello '+s.username;
   const replica=BrowseReplica.load(scope(),account);
   muted=s.timeouts||muted;
   for(const job of Object.values(replica.misc||{}))if(job.payload.kind==='timeout'){
@@ -1179,7 +1226,7 @@ const CivitaiBrowser=(()=>{
  async function loadFeed(replace=false){
   replace=replace===true;
   if(!replace&&Date.now()<feedWaitUntil)return;
-  if(busy||(!replace&&pendingCards())||feedEnded||!available()||!$('#browseMore'))return;busy=true;const ticket=session;paintPuller();
+  if(busy||(!replace&&(replacingCache||pendingCards()))||feedEnded||!available()||!$('#browseMore'))return;busy=true;const ticket=session;paintPuller();
   try{const r=await feedPage(view.kind==='mix'?'mix':view.kind+':'+view.id+':'+view.filter,cursor,replace?[]:feed.map(i=>i.id),replace);await scrollOpportunity();if(ticket!==session)return;
    if(r.account!==account){reset();render();return;}
    let added=r.items.map(overlaySocial).filter(i=>!isBanned(i)&&!(view.kind==='mix'&&(isMuted(i)||seenPosts.has(i.id)))&&(replace||!feed.some(x=>x.id===i.id)));
@@ -1195,7 +1242,7 @@ const CivitaiBrowser=(()=>{
   finally{if(ticket===session){busy=false;paintPuller();checkBottom();}}
  }
  function checkBottom(){
-  if(!available()||busy||pendingCards()||feedEnded||emptyPages>=2||view.kind==='preferences')return;
+  if(!available()||busy||replacingCache||pendingCards()||feedEnded||emptyPages>=(directReady()?4:2)||view.kind==='preferences')return;
   const more=$('#browseMore'),workspace=$('#workspace');
   if(more&&!more.hidden&&more.getBoundingClientRect().top<workspace.getBoundingClientRect().bottom+feedLead()){
    clearTimeout(bottomTimer);bottomTimer=setTimeout(()=>{
@@ -1354,6 +1401,9 @@ const CivitaiBrowser=(()=>{
   const key=detailKey(data.imageId);if(data.imageId)socialRevisions.set(key,(socialRevisions.get(key)||0)+1);if(data.kind==='follow')followRevision++;if(['preference','tag-ban'].includes(data.kind))banRevision++;
   try{
    if(['reaction','collect','follow'].includes(data.kind)){const result=queueSocial({account,...data});if(data.imageId)details.delete(key);else details.clear();return result;}
+   if(directReady()&&data.kind==='tag-ban'){
+    const result=offlineAction(data);syncReplica(true).catch(()=>{});return result;
+   }
    if(!connected&&window.Native)return offlineAction(data);
    const result=await api('browse/action',{account,...data,requestId:crypto.randomUUID()});
    if(window.Native?.offlineBrowseReady&&['preference','tag-ban','tag-weight'].includes(data.kind))syncReplica(true).catch(()=>{});
@@ -1528,6 +1578,7 @@ const CivitaiBrowser=(()=>{
    delete current.inFlight;delete current.retryAt;saveSocial(current,queueKey);
    if(owner===account){
     acceptTagWeights({account:owner,...reply});
+    if(directReady()&&view.kind==='mix')cursor='';
     if(view.kind==='preferences'&&view.loaded){
      for(const item of view.items)if(item.kind==='tag'){
       if(Object.hasOwn(reply.tagWeights,item.id))item.weight=reply.tagWeights[item.id];

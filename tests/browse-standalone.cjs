@@ -25,7 +25,7 @@ const path=require('node:path');
     offlineBrowseReady:a=>sessionStorage.getItem('phone-account')===a,
     offlineBrowseRead:(id,a,op,args)=>{
      direct.push({a,op,args:JSON.parse(args)});
-     const result=op==='detail'?{meta:{prompt:'Ceramic jar with carved leaves.'},resources:[]}:{items:[raw(42,false),raw(43,true),raw(44,false)],nextCursor:null};
+     const result=op==='detail'?{meta:{prompt:'Ceramic jar with carved leaves.'},resources:[]}:{items:hardwarePC?[raw(142,false),raw(143,true),raw(144,false)]:[raw(42,false),raw(43,true),raw(44,false)],nextCursor:null};
      queueMicrotask(()=>bridgeResult(id,true,result));
     },
     request:(id,route,method,body)=>queueMicrotask(()=>{
@@ -65,6 +65,7 @@ const path=require('node:path');
       }else result={account:'1',items:pending};
      }
      if(route.startsWith('browse/detail/'))result={account:'1',item:{...pcItem(),detailVersion:2,generationDataAvailable:true}};
+     if(route==='browse/status'&&window.holdPCStatus){window.releasePCStatus=()=>bridgeResult(id,true,result);return;}
      bridgeResult(id,true,result);
     })
    };
@@ -74,8 +75,18 @@ const path=require('node:path');
   await page.evaluate(async()=>{heartbeat=poll=syncSettings=()=>{};await api('ping');connection(true);navigate('browse');drawer(false);});
   await page.waitForFunction(()=>calls.some(c=>c.route==='browse/replica')&&document.querySelector('.browseTile'));
   assert.equal(await page.locator('#browseOfflineSetup').count(),0);
+  await page.waitForFunction(()=>direct.some(c=>c.op==='images')&&[...document.querySelectorAll('.browseTile')].some(e=>e.browseItem?.id==='143'));
+  await page.evaluate(()=>{holdPCStatus=true;});
+  await page.locator('#browseRefresh').evaluate(button=>{drawer(false);button.click();});
+  await page.waitForFunction(()=>typeof releasePCStatus==='function'&&direct.filter(c=>c.op==='images'&&!c.args.collectionId).length>=2);
+  await page.waitForFunction(()=>!document.querySelector('#browseRefresh').classList.contains('refreshing'));
+  await page.locator('.browseTile').filter({hasText:'Potter 143'}).locator('.browseMedia').click();
+  await page.getByText('Ceramic jar with carved leaves.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>calls.filter(c=>c.route==='browse/feed'||c.route.startsWith('browse/detail/')).length),0);
+  await page.locator('.civitaiViewer .civitaiClose').click();
+  await page.evaluate(()=>{holdPCStatus=false;releasePCStatus();});
   await page.evaluate(()=>{sessionStorage.setItem('pc','off');hardwarePC=false;connection(false);});
-  await page.locator('#browseRefresh').click();
+  await page.locator('#browseRefresh').evaluate(button=>{drawer(false);button.click();});
   await page.waitForFunction(()=>[...document.querySelectorAll('.browseTile')].some(e=>e.browseItem?.id==='43'));
   const tile=page.locator('.browseTile').filter({hasText:'Potter 43'});
   await tile.locator('.browseMedia').click();
@@ -124,6 +135,6 @@ const path=require('node:path');
   assert.equal(restored.actions[0].selected,true);
   assert.equal(restored.actions[0].standalone,true);
   assert.deepEqual(errors,[]);
-  console.log('Android Browse passed rapid votes, per-image highlights, 15-second batching, and reconnect replay.');
+  console.log('Android Browse passed direct reads during stalled PC status, rapid votes, and reconnect replay.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

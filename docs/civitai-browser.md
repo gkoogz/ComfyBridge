@@ -1095,8 +1095,12 @@ no-backup storage. There is no additional approval code or key entry.
 The WebView never receives the key. Android uses it only for the
 foreground feed and metadata reads implemented in the native app.
 
-When the PC is unreachable, Android loads feeds, collections, reactions,
-and media details from Civitai. Saved media remains available without
+Android loads feeds, collection contents, reactions, and media details
+from Civitai as soon as its paired key is available, including while the
+PC is connected. The phone selects feed sources using synced preferences,
+creators and curations, plus its local view history. The PC supplies
+cached account state and receives views and edits in the background. Desktop
+and Android without a synced key use the bridge browsing path. Saved media remains available without
 internet. On reconnect, the phone picks up a rotated or cleared PC key.
 A Civitai revocation also affects the phone. Switching accounts retains
 the old cached items and queue separately, with pending actions parked

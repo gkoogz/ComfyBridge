@@ -136,7 +136,7 @@ let editPair=false,pairAddress=null,bridgeError="";
 let wanted=false,epoch=0,probing=false,nextProbe=0,misses=0,catalogLoading=false,retryCatalogAt=0,workerBuild='',serviceNote='',pollNote='';
 function notice(){const el=$('#linkNotice'),n=library.filter(j=>['missing','changed'].includes(j.warning)).length;const review=n?n+' PC file(s) changed or disappeared. Open Library to review your protected phone copies.':'';el.textContent=[wanted&&!connected?(window.Desktop?'Reconnecting to the local bridge. ':'Reconnecting to your PC. ')+bridgeError+' Accepted jobs continue on the PC.':connected?(/after the previous worker goes idle/i.test(serviceNote+' '+pollNote)?'PC connected. The Windows bridge is updating; retrying automatically.':[serviceNote,pollNote].filter(Boolean).join(' ')):'',page==='library'?'':review].filter(Boolean).join(' ');el.hidden=!el.textContent;}
 function clearSession(){leaveLivePreview();imagePreviewProtocol=false;
- queueProtocol=0;rollingSkip=false;rollingStopAll=false;queueEtaSeconds=null;jobs=[];active=null;queueHistory=[];historyFailure='';
+ queueProtocol=0;rollingSkip=false;rollingStopAll=false;queueEtaSeconds=null;jobs=[];active=null;queueHistory=[];historyFailure='';phoneSubmission=null;queueReceipts.clear();
  ++epoch;profileReady=false;clearTimeout(profileTimer);wanted=false;misses=0;nextProbe=0;catalogLoading=false;retryCatalogAt=0;workerBuild='';serviceNote=pollNote=bridgeError='';connection(false);notice();
 }
 async function loadCatalog(){
@@ -702,7 +702,7 @@ async function openMask(){
  $('#maskColor').onchange=e=>canvas.classList.toggle('greenmask',e.target.value==='green');$('#resetDraw').onclick=()=>{ctx.clearRect(0,0,canvas.width,canvas.height);maskSession.dirty=false;};$('#discardMask').onclick=closeModal;
  $('#applyMask').onclick=()=>{if(maskSession.dirty){inp.mask=canvas.toDataURL('image/png');}else delete inp.mask;state.settings.image.mask=null;persist();closeModal();renderGenerator();};
 }
-let submitting=false;
+let submitting=false,phoneSubmission=null;
 function pendingSubmission(kind){return state.pendingByKind?.[kind]||(state.pendingRequest?.kind===kind?state.pendingRequest:null);}
 function acceptSubmission(payload,accepted){
  const kind=payload.kind,otherFamily=kind==='image'&&imageFamily(payload.settings.model)!==imageFamily(state.settings.image.model);
@@ -712,10 +712,17 @@ function acceptSubmission(payload,accepted){
  if(s)s.batch=1;
  if(s&&!payload.settings.operation&&payload.settings.increment&&String(s.seed)===String(payload.settings.seed))s.seed=((BigInt(s.seed)+BigInt(payload.count))%(2n**64n)).toString();
  persist(kind);Native.watchBatch?.(accepted.batch);
- const id=accepted.ids?.[0]||accepted.jobs?.[0]?.id;
+ const dimensions=payload.settings;
+ const acceptedJobs=accepted.jobs||accepted.ids?.map(id=>({id}))||[];
+ acceptedJobs.forEach((job,index)=>{
+  if(!job.id||jobs.some(j=>j.id===job.id)||queueHistory.some(j=>j.id===job.id))return;
+  const row={id:job.id,kind,batch:accepted.batch,owner:info().device,status:'pending',created:Date.now()/1000,
+   ordinal:index+1,total:payload.count,width:dimensions.width,height:dimensions.height,...job};
+  jobs.push(row);
+  queueReceipts.set(row.id,row);
+ });
+ const id=acceptedJobs[0]?.id;
  if(id){
-  const dimensions=payload.settings;
-  if(!jobs.some(j=>j.id===id))jobs.unshift({id,kind,batch:accepted.batch,status:'pending',created:Date.now()/1000,width:dimensions.width,height:dimensions.height});
   liveSelection={id,kind,width:dimensions.width,height:dimensions.height,skip:false,busy:false,error:''};
   if(page===kind){const panel=$('#latestPanel');if(panel?.classList.contains('folded'))$('.foldToggle',panel).click();renderResults();}
  }
@@ -731,7 +738,7 @@ async function resolvePendingSubmission(kind){
   if(session!==epoch)throw Error('PC connection changed; the saved submission is kept.');
   const accepted=receipt.jobs?.length?{batch:payload.requestId,jobs:receipt.jobs}:await api('generate',payload);
   if(session!==epoch)throw Error('PC connection changed; the saved submission is kept.');
-  acceptSubmission(payload,accepted);
+  acceptSubmission(payload,accepted);if(!window.Desktop){renderQueue($('#generatorQueue'));renderQueue();}
  }catch(e){throw Error('Could not confirm the previous batch: '+e.message+'. Its saved request is kept for retry.');}
  finally{submitting=false;}
 }
@@ -766,6 +773,11 @@ async function generate(operation){
   snapshot.upload=null;snapshot.mask=null;
  }
  submitting=true;$('#play').disabled=true;$('#batchButton').disabled=true;$('#runSpinner').hidden=false;
+ const submissionEpoch=epoch,requestId=payload?.requestId||crypto.randomUUID();
+ if(!window.Desktop){
+  phoneSubmission={requestId,kind,count:payload?.count||count,created:Date.now()/1000};
+  renderQueue($('#generatorQueue'));renderQueue();
+ }
  const upscaleButton=$('#upscaleRemacri');if(upscaleButton&&upscale){upscaleButton.disabled=true;upscaleButton.innerHTML='<i class="spinner"></i> Queuing…';}
  try{
   if(!payload&&character){
@@ -794,13 +806,19 @@ async function generate(operation){
     if(inp.characterReference.data===state.inputs.video.characterReference?.data)s.characterReference=snapshot.characterReference;
    }
    if(!upscale&&inp.data===state.inputs[kind].data&&inp.mask===state.inputs[kind].mask){s.upload=snapshot.upload;s.mask=snapshot.mask;}
-   payload={kind,count,settings:snapshot,requestId:crypto.randomUUID()};state.pendingByKind[kind]=payload;persist(kind);
+   if(submissionEpoch!==epoch)throw Error('PC connection changed before submitting.');
+   payload={kind,count,settings:snapshot,requestId};state.pendingByKind[kind]=payload;persist(kind);
   }
-  const accepted=await api('generate',payload);acceptSubmission(payload,accepted);
+  const accepted=await api('generate',payload);
+  if(submissionEpoch!==epoch)throw Error('PC connection changed. The saved request can be checked on reconnect.');
+  phoneSubmission=null;acceptSubmission(payload,accepted);
+  renderQueue($('#generatorQueue'));renderQueue();
   toast('Added '+payload.count+' to the PC queue');if(page===kind){const seed=$('[data-setting="seed"]');if(seed)seed.value=state.settings[kind].seed;}await poll();
- }catch(e){if(/^HTTP (400|401|403|413)/.test(e.message)){delete state.pendingByKind[kind];persist();}if($('#genError'))$('#genError').textContent=e.message;toast(e.message);}
+ }catch(e){if(submissionEpoch===epoch&&/^HTTP (400|401|403|413)/.test(e.message)){delete state.pendingByKind[kind];persist();}if($('#genError'))$('#genError').textContent=e.message;toast(e.message);}
  finally{
   submitting=false;
+  if(phoneSubmission?.requestId===requestId)phoneSubmission=null;
+  renderQueue($('#generatorQueue'));renderQueue();
   if(upscaleButton?.isConnected){upscaleButton.disabled=!state.inputs.image.data;upscaleButton.textContent='Upscale 4x (Remacri)';}
   if($('#play')){
    $('#play').disabled=false;

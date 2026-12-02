@@ -76,6 +76,7 @@ async function syncSettings(){
 }
 
 let queueHistory=[],historyOffset=0,historyFailure='';
+const queueReceipts=new Map();
 let queueProtocol=0,rollingSkip=false,rollingStopAll=false,bridgeCommand=null,queueEtaSeconds=null;
 const liveStatus=s=>['running','pending','cancelling','submitting'].includes(s);
 function clockText(seconds){
@@ -107,21 +108,52 @@ function queuePlaceholder(job,withPreview){
  return '<span class="jobThumb">'+(job.kind==='video'?'▷':'▧')+(withPreview?
   '<img class="queuePreview" data-frame-job="'+esc(job.id)+'" '+(preview?'src="'+esc(preview)+'"':'hidden')+' alt="Live generation preview">':'')+'</span>';
 }
+function localSubmissionRows(items){
+ if(window.Desktop)return [];
+ const known=new Set(items.map(job=>job.batch));
+ const pending=[phoneSubmission,...['image','video'].map(kind=>pendingSubmission(kind))].filter(Boolean);
+ const result=[];
+ for(const job of pending){
+  if(known.has(job.requestId))continue;
+  known.add(job.requestId);result.push({...job,sending:phoneSubmission?.requestId===job.requestId});
+ }
+ return result;
+}
+function submissionQueueRow(job){
+ return '<div class="queueJob queueSubmission" role="status">'+queuePlaceholder(job,false)+
+  '<div class="jobInfo"><b>'+esc(job.kind)+(job.count>1?' × '+esc(job.count):'')+'</b><small>'+
+  (job.sending?'Sending to PC…':'Awaiting confirmation · tap Generate to retry')+'</small></div>'+
+  (job.sending?'<i class="spinner jobSpinner" aria-hidden="true"></i>':'')+'</div>';
+}
 function foldedQueue(){
  const {pending}=queueProgress();
+ for(const [id,row] of queueReceipts){
+  if(Date.now()/1000-row.created<=120&&!queueHistory.some(j=>j.id===id)&&!pending.some(j=>j.id===id))pending.push(row);
+ }
  const count=queueHistory.filter(j=>!liveStatus(liveJob(j.id)?.status??j.status)).length;
  const history=historyFailure?'History unavailable':count+' in the last 24 hours';
- if(!pending.length)return {hint:history,content:'<small>Nothing in queue</small>'};
- return '<div class="foldQueueRows">'+pending.map(j=>'<div class="queueJob">'+
+ const local=localSubmissionRows([...pending,...queueHistory,...queueReceipts.values()]);
+ if(!pending.length&&!local.length)return {hint:history,content:'<small>Nothing in queue</small>'};
+ return '<div class="foldQueueRows">'+local.map(submissionQueueRow).join('')+pending.map(j=>'<div class="queueJob">'+
   queuePlaceholder(j,imagePreviewProtocol&&j.id===active)+'<div class="jobInfo"><b>'+esc(j.kind)+
   '</b><small>'+esc(j.status)+' <span class="jobElapsed" data-clock="'+esc(j.id)+'"></span></small></div>'+
   '<i class="spinner jobSpinner" aria-hidden="true"></i></div>').join('')+'</div><small class="foldQueueCount">'+esc(history)+'</small>';
 }
 function renderQueue(box=$('#queueList')){
  if(!box)return;
- const items=queueHistory.length?queueHistory:jobs.filter(j=>liveStatus(j.status));
+ const items=[...queueHistory],ids=new Set(items.map(j=>j.id)),extra=[];
+ for(const j of jobs){
+  if(!ids.has(j.id)&&liveStatus(j.status)){extra.push(j);ids.add(j.id);}
+ }
+ for(const [id,j] of queueReceipts){
+  if(queueHistory.some(row=>row.id===id)||Date.now()/1000-j.created>120)queueReceipts.delete(id);
+  else if(!ids.has(id)){extra.push(j);ids.add(id);}
+ }
+ const finished=items.findIndex(j=>!liveStatus(j.status));
+ items.splice(finished<0?items.length:finished,0,...extra);
+ const local=localSubmissionRows(items);
  const frameId=imagePreviewProtocol?active:null;
- const key=JSON.stringify([frameId,items.map(j=>[j.id,j.status,j.media,media(j.media,true),j.ended,j.checkpointAvailable])]);
+ const key=JSON.stringify([frameId,local.map(j=>[j.requestId,j.sending]),items.map(j=>[j.id,j.status,j.media,media(j.media,true),j.ended,j.checkpointAvailable])]);
  watchFrames();
  if(box.dataset.version===key&&box.dataset.failure===historyFailure){$('.historyCard',box)?.refreshFoldSummary?.();if(frameId)paintFrame(frameId);updateTimers();return;}
  if(box.dataset.touching==='1'){updateTimers();return;}
@@ -142,7 +174,7 @@ function renderQueue(box=$('#queueList')){
  const rows=$('.queueRows',box),scroll=rows.scrollTop;
  box.dataset.version=key;box.dataset.failure=historyFailure;
  const warning=$('.historyError',box);warning.hidden=!historyFailure;warning.textContent=historyFailure;
- rows.innerHTML=items.map(j=>{
+ rows.innerHTML=local.map(submissionQueueRow).join('')+items.map(j=>{
   const active=liveStatus(j.status),label={complete:'Success',cancelled:'Aborted',error:'Fail'}[j.status]||j.status;
   const cover=j.media&&media(j.media,true);
   return '<div class="queueJob">'+(j.media?'<button class="jobThumb" data-output="'+j.media+'" aria-label="Open result in Library">'+(cover?'<img src="'+cover+'" loading="lazy" alt="">':'▦')+'</button>':queuePlaceholder(j,active&&j.id===frameId))+
@@ -151,7 +183,7 @@ function renderQueue(box=$('#queueList')){
    (active&&(window.Desktop||j.owner===info().device)?'<button data-cancel="'+j.batch+'">Cancel batch</button>':'<small class="outcome '+esc(j.status)+'">'+esc(label)+'</small>')+
    (j.checkpointAvailable?'<button data-resume-checkpoint="'+j.id+'">Resume saved video</button>':'')+
    '<button class="jobRecall" data-replay="'+j.id+'" aria-label="Load this generation in the editor">↗</button></div>';
- }).join('')+(items.length?'':'<small>No generations in the last 24 hours.</small>');
+ }).join('')+(items.length||local.length?'':'<small>No generations in the last 24 hours.</small>');
  rows.scrollTop=scroll;
  $('.historyCard',box).refreshFoldSummary?.();
  if(frameId)paintFrame(frameId);
@@ -255,7 +287,7 @@ function updateBridgeActivity(error=false){
  all.title=queueProtocol<17&&!rollingStopAll?'Update Windows to beta 28 to stop all batches':'Cancel all queued and running batches from every device';
  const canSkip=queueProtocol>=8||queueProtocol===7&&(job?.kind==='image'||rollingSkip);
  skip.disabled=!mine||!!bridgeCommand||!running||job.status!=='running'||!canSkip;
- if(connected)renderQueue();
+ if(connected||localSubmissionRows([]).length)renderQueue();
  else {
   const queue=$('#queueList');delete queue.dataset.version;
   queue.innerHTML='<section class="card historyCard"><strong>PC Queue</strong><small> Connect to see the last 24 hours.</small></section>';

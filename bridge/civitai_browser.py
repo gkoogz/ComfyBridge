@@ -559,7 +559,7 @@ class Browser:
     def tag_weight_snapshot(self, account):
         with self.action_lock:
             stamp=time.time()
-            return dict(tagWeightsAt=stamp,tagWeights={r['id']:r['weight'] for r in self.preference_rows(account) if r['kind']=='tag'})
+            return dict(tagWeightsAt=stamp,tagWeights={r['id']:r['weight'] for r in self.preference_rows(account,include_creator_names=False) if r['kind']=='tag'})
 
     @staticmethod
     def roll_tag_pair(weights, rng=random):
@@ -574,8 +574,8 @@ class Browser:
     def matches_tags(item, tags):
         return set(map(str,tags)).issubset({str(t['id']) for t in item.get('tags',[])})
 
-    def status(self, active=True, cursors=None, activity_age=7200):
-        me, token = self.account(); account=me['id']
+    def status(self, active=True, cursors=None, activity_age=7200, direct=False):
+        me, token = self.account(cached=direct); account=me['id']
         # Keep exactly the client's open feeds alive based on user activity,
         # not on background polling. Never renew another account's cursors.
         if isinstance(cursors,list) and isinstance(activity_age,(int,float)) and 0<=activity_age<7200:
@@ -589,11 +589,11 @@ class Browser:
                     for key in ids:
                         db.execute('UPDATE feed_sessions SET touched=? WHERE account=? AND id=? AND touched<? AND touched>?',
                             (stamp,account,key,stamp-30,time.time()-7200))
-        collections = self.collections(account, token)
+        collections = self.setting(account,'collections',{}).get('items',[]) if direct else self.collections(account, token)
         # Establish relationships before serving the very first feed. The history
         # importer is asynchronous; otherwise a well-connected new account would
         # incorrectly get a full page of LoRA filler on its first visit.
-        if self.setting(account, 'follows') is None:
+        if not direct and self.setting(account, 'follows') is None:
             self.sync_follows(account,token)
         with self.lock:
             if active:
@@ -604,18 +604,30 @@ class Browser:
         state = self.setting(account, 'import', {})
         with self.db() as db:
             count = db.execute('SELECT COUNT(DISTINCT image) FROM observations WHERE account=?', (account,)).fetchone()[0]
+        direct_state={}
+        follows=self.setting(account,'follows',[])
+        if direct:
+            with self.db() as db:
+                seen=[str(r[0]) for r in db.execute(
+                    'SELECT image FROM feed_exposure WHERE account=? AND viewed>0 ORDER BY viewed DESC LIMIT 5000',(account,))]
+                seen.extend(str(r[0]) for r in db.execute(
+                    'SELECT DISTINCT image FROM observations WHERE account=? AND score>0 LIMIT 5000',(account,)))
+            curations,_=self.public_curations(account,token,follows,refresh=False)
+            direct_state=dict(seen=list(dict.fromkeys(seen)),curations=curations[:200])
         return dict(account=account, username=me['username'], profile=self.user_url(me['username']), collections=collections,
                     collectionIndex=self.collection_index(account),
                     likeIndex=self.like_index(account),
                     followingIds=[str(x) for x in self.setting(account,'follows',[])],
-                    timeouts=self.timeouts(account), bans=self.bans(account), importState=state, learned=count, follows=len(self.setting(account, 'follows', [])),**self.tag_weight_snapshot(account))
+                    timeouts=self.timeouts(account), bans=self.bans(account), importState=state, learned=count, follows=len(follows),**self.tag_weight_snapshot(account),**direct_state)
 
     def import_loop(self, account, token):
         with background_work(quiet=True):self._import_loop(account,token)
 
     def _import_loop(self, account, token):
         try:
-            if self.leases.get(account,0)>time.monotonic() and self.models.token()==token:self.sync_follows(account,token)
+            if self.leases.get(account,0)>time.monotonic() and self.models.token()==token:
+                self.collections(account,token)
+                self.sync_follows(account,token)
             if self.leases.get(account,0)>time.monotonic() and self.models.token()==token:
                 try:self.public_curations(account,token,self.setting(account,'follows',[]))
                 except (Deferred,ValueError):pass

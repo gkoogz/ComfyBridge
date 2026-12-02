@@ -81,7 +81,7 @@ const BrowseReplica=(()=>{
   let roll=Math.random()*rows.reduce((n,r)=>n+r.weight,0);
   return rows.find(r=>(roll-=r.weight)<0)||rows.at(-1);
  };
- function sources(channel,rows,following){
+ function sources(channel,rows,following,curations=[],loras=[]){
   if(channel==='reactions')return [{filters:{reactions:['Like','Heart','Laugh','Cry']}}];
   const [kind,id,type]=channel.split(':'),types=type&&type!=='all'?{types:[type]}:{};
   if(kind==='collection')return [{filters:{collectionId:Number(id)}}];
@@ -94,12 +94,18 @@ const BrowseReplica=(()=>{
   const excluded=new Set(rows.filter(r=>r.kind==='creator'&&(r.banned||r.disabled)).map(r=>String(r.id)));
   for(const id of following||[])if(!excluded.has(String(id))&&!creators.some(r=>String(r.id)===String(id)))creators.push({id,weight:1});
   const result=[],used=new Set();
-  for(let i=0;i<8&&tags.length>=2;i++){
+  for(let i=0;i<12&&result.length<7&&tags.length>=2;i++){
    const first=pick(tags),second=pick(tags.filter(t=>t!==first)),pair=[first,second].sort((a,b)=>a.id-b.id),ids=pair.map(r=>String(r.id));
    if(used.has(ids.join(',')))continue;used.add(ids.join(','));
    result.push({filters:{tags:ids.map(Number)},ids,chosenBy:{kind:'tags',ids}});
   }
+  const curation=curations[Math.floor(Math.random()*curations.length)];
+  if(curation)result.push({filters:{collectionId:Number(curation.id)},chosenBy:{kind:'curation',collectionId:curation.id,
+   collectionName:curation.name,via:{id:String(curation.ownerId),name:curation.ownerName}}});
   const creator=pick(creators);if(creator)result.push({filters:{userId:Number(creator.id)},chosenBy:{kind:'creator',id:String(creator.id)}});
+  const lora=loras[Math.floor(Math.random()*loras.length)];
+  if(lora)result.push({filters:{modelVersionId:Number(lora.versionId),sort:'Most Reactions'},
+   chosenBy:{kind:'lora',id:String(lora.versionId),modelId:lora.modelId,name:lora.title||lora.name}});
   result.push({filters:{}});return result;
  }
  return {load,save,effective,edit,accept,normalize,generation,sources};
