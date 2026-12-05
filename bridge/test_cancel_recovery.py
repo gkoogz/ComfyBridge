@@ -9,6 +9,7 @@ import tempfile
 import json
 import hashlib
 import os
+import time
 from urllib.parse import urlsplit
 from unittest.mock import patch
 import aiohttp
@@ -79,7 +80,7 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
                 async def immediate(_):pass
                 ns=dict(ROOT=root,DATA=root,Path=Path,gpu=gpu_handoff,COMFY="http://127.0.0.1:8188",urlsplit=urlsplit,has_local_listener=lambda port:False,OWNED=types.SimpleNamespace(pid=123,poll=lambda:None) if owned else None,
                         hashlib=hashlib,json=json,os=os,comfy=comfy,asyncio=asyncio,aiohttp=aiohttp,
-                        COMFY_START_TIMEOUT=90,time=types.SimpleNamespace(monotonic=lambda:0),
+                        COMFY_START_TIMEOUT=90,time=types.SimpleNamespace(monotonic=lambda:0,time_ns=time.time_ns),
                         remember=lambda *_:None,
                         subprocess=types.SimpleNamespace(run=kill,Popen=launch,CREATE_NO_WINDOW=0,DEVNULL=-3))
                 exec(compile(ast.Module(body=nodes,type_ignores=[]),'worker startup','exec'),ns)
@@ -98,7 +99,7 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
             '_ensure_comfy','launch_comfy','stop_owned_comfy','RendererUnavailable')]
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
-            log=root/'comfy-renderer.log'
+            log=root/'comfy-renderer-0.log'
             log.write_text('LLVM ERROR')
             launches=[]
             kills=[]
@@ -122,16 +123,17 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
 
             ns=dict(ROOT=root,DATA=root,Path=Path,gpu=gpu_handoff,COMFY="http://127.0.0.1:8188",urlsplit=urlsplit,has_local_listener=lambda port:False,OWNED=None,hashlib=hashlib,json=json,os=os,
                     comfy=comfy,asyncio=asyncio,aiohttp=aiohttp,COMFY_START_TIMEOUT=0,
-                    time=types.SimpleNamespace(monotonic=lambda:0),remember=lambda *_:None,
+                    time=types.SimpleNamespace(monotonic=lambda:0,time_ns=time.time_ns),remember=lambda *_:None,
                     subprocess=types.SimpleNamespace(run=kill,Popen=launch,CREATE_NO_WINDOW=0,DEVNULL=-3))
             exec(compile(ast.Module(body=nodes,type_ignores=[]),'worker startup','exec'),ns)
             with self.assertRaisesRegex(ns['RendererUnavailable'],'timed out'):
                 await ns['_ensure_comfy']()
             self.assertEqual(kills,[['taskkill','/PID','10','/T','/F']])
             self.assertIsNone(ns['OWNED'])
-            self.assertEqual((root/'comfy-renderer.previous.log').read_text(),'LLVM ERROR')
+            self.assertEqual(log.read_text(),'LLVM ERROR')
             await ns['_ensure_comfy']()
             self.assertEqual(ns['OWNED'].pid,11)
+            self.assertEqual(len(list(root.glob('comfy-renderer-*.log'))),2)
             self.assertEqual(json.loads((root/'comfy-node-version.json').read_text())['pid'],11)
 
             async def timeout(path):

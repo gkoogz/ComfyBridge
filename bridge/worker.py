@@ -131,10 +131,14 @@ def launch_comfy():
                TORCH_BACKENDS_CUDNN_ENABLED='0', TORCH_BACKENDS_CUDNN_BENCHMARK='0',
                TRITON_OVERRIDE_ARCH='gfx1100', ZLUDA_COMGR_LOG_LEVEL='1')
     env['PATH'] = ';'.join([str(Path(hip)/p) for p in ('bin','lib','lib/llvm/bin')] + [env['PATH']])
-    log = DATA/'comfy-renderer.log'
-    if log.exists():
-        log.replace(DATA/'comfy-renderer.previous.log')
-    # Use a fresh writable file and a valid stdin handle for the native runtime.
+    # A terminated process may briefly retain the previous log handle on
+    # Windows. Each attempt has its own file so rotation cannot block startup.
+    for old in sorted(DATA.glob('comfy-renderer-*.log'), reverse=True)[1:]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    log = DATA/f'comfy-renderer-{time.time_ns()}.log'
     with log.open('wb') as output:
         return subprocess.Popen([str(ROOT/'zluda/zluda.exe'), '--', str(ROOT/'venv/Scripts/python.exe'),
             'main.py', '--listen', '127.0.0.1', '--port', '8188', '--use-quad-cross-attention',
@@ -151,7 +155,7 @@ async def stop_owned_comfy():
         result = await asyncio.to_thread(subprocess.run,['taskkill','/PID',str(OWNED.pid),'/T','/F'],
                                          creationflags=subprocess.CREATE_NO_WINDOW,capture_output=True,timeout=20)
         if result.returncode and OWNED.poll() is None:
-            raise OSError('Windows could not stop the stalled ComfyUI process. See comfy-renderer.log.')
+            raise OSError('Windows could not stop the stalled ComfyUI process. See the renderer log.')
     OWNED = None
 
 
@@ -199,14 +203,21 @@ async def _ensure_comfy():
         OWNED = launch_comfy()
         try:
             remember(DATA, OWNED.pid)
+            # Record the revision we launched even if HTTP becomes ready
+            # just after a caller times out or a worker handoff begins.
+            marker.write_text(json.dumps(dict(pid=OWNED.pid,revision=revision)))
         except (OSError, ValueError):
             logging.warning('Could not record the renderer for worker handoff', exc_info=True)
 
     deadline = time.monotonic() + COMFY_START_TIMEOUT
     while time.monotonic() < deadline:
-        if await probe():
-            marker.write_text(json.dumps(dict(pid=OWNED.pid,revision=revision)))
-            return
+        try:
+            if await probe():
+                marker.write_text(json.dumps(dict(pid=OWNED.pid,revision=revision)))
+                return
+        except RendererUnavailable:
+            # Binding the socket precedes a successful HTTP response.
+            pass
         if OWNED.poll() is not None:
             OWNED = None
             raise RendererUnavailable('ComfyUI exited during startup')
@@ -964,7 +975,7 @@ async def api(request):
                     j['etaSeconds']=None
                 else:
                     j['progress'],j['current_node']=TRACKER.sample()
-        return web.json_response(dict(protocol=20,build='0.1.0-beta.145',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
+        return web.json_response(dict(protocol=20,build='0.1.0-beta.146',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
     if path.startswith('preview/'):
         job=str(uuid.UUID(path[8:]))
         after=int(request.query.get('after','-1'))
