@@ -23,7 +23,7 @@ class HandoffTests(unittest.TestCase):
             gpu.cmdline.return_value=['zluda.exe','--','python.exe','main.py','--port','8188'];gpu.create_time.return_value=1.
             worker.children.return_value=[gpu]
             listener=SimpleNamespace(status='LISTEN',laddr=('127.0.0.1',18766),pid=123)
-            with patch.object(h.psutil,'net_connections',return_value=[listener]),patch.object(h.psutil,'Process',return_value=worker):
+            with patch.object(h.psutil,'net_connections',return_value=[listener]),patch.object(h.psutil,'Process',side_effect={123:worker,456:gpu}.__getitem__):
                 self.assertFalse(h.retire(home,home,home))
                 worker.terminate.assert_not_called()
                 with closing(sqlite3.connect(home/'library.sqlite')) as db, db:db.execute("update jobs set status='complete'")

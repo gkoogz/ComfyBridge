@@ -37,6 +37,16 @@ def adopt(data, root):
     return None
 
 
+def remember(data, pid):
+    try:
+        born = psutil.Process(pid).create_time()
+    except psutil.Error as error:
+        raise OSError('Could not identify the renderer process') from error
+    tmp = data/'launcher-handoff.tmp'
+    tmp.write_text(json.dumps(dict(pid=pid,born=born)))
+    tmp.replace(data/'launcher-handoff.json')
+
+
 def retire(home, data, root):
     sockets = psutil.net_connections('tcp')
     listeners = [c for c in sockets if c.status=='LISTEN' and c.laddr==('127.0.0.1',PORT)]
@@ -59,11 +69,8 @@ def retire(home, data, root):
             return False
         children = [p for p in proc.children() if launcher(p,root)]
         if len(children)>1:return False
-        if children:
-            child=children[0]
-            tmp=data/'launcher-handoff.tmp'
-            tmp.write_text(json.dumps(dict(pid=child.pid,born=child.create_time())))
-            tmp.replace(data/'launcher-handoff.json')
+        if children and adopt(data,root) is None:
+            remember(data, children[0].pid)
         # psutil verifies PID identity. Terminate this bridge worker only, never its tree.
         proc.terminate()
         proc.wait(timeout=4)

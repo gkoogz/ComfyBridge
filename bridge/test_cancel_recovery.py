@@ -62,7 +62,8 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
     async def test_updates_only_owned_idle_process_and_does_not_restart_again(self):
         import gpu_handoff
         tree=ast.parse(Path(__file__).with_name('worker.py').read_text(encoding='utf-8'))
-        node=next(n for n in tree.body if isinstance(n,ast.AsyncFunctionDef) and n.name=='_ensure_comfy')
+        nodes=[n for n in tree.body if getattr(n,'name',None) in (
+            '_ensure_comfy','launch_comfy','stop_owned_comfy','RendererUnavailable')]
         for owned,busy,matching,expected in ((True,False,False,1),(True,True,False,0),(False,False,False,0),(True,False,True,0)):
             with self.subTest(owned=owned,busy=busy,matching=matching), tempfile.TemporaryDirectory() as folder:
                 root=Path(folder);target=root/'custom_nodes/comfybridge_eros_vsa/__init__.py'
@@ -75,10 +76,12 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
                 def kill(args,**kwargs):kills.append(args);return types.SimpleNamespace(returncode=0)
                 def launch(args,**kwargs):launches.append(args);return types.SimpleNamespace(pid=456,poll=lambda:None)
                 async def immediate(_):pass
-                ns=dict(ROOT=root,DATA=root,gpu=gpu_handoff,OWNED=types.SimpleNamespace(pid=123,poll=lambda:None) if owned else None,
+                ns=dict(ROOT=root,DATA=root,Path=Path,gpu=gpu_handoff,OWNED=types.SimpleNamespace(pid=123,poll=lambda:None) if owned else None,
                         hashlib=hashlib,json=json,os=os,comfy=comfy,asyncio=asyncio,aiohttp=aiohttp,
-                        subprocess=types.SimpleNamespace(run=kill,Popen=launch,CREATE_NO_WINDOW=0))
-                exec(compile(ast.Module(body=[node],type_ignores=[]),'worker startup','exec'),ns)
+                        COMFY_START_TIMEOUT=90,time=types.SimpleNamespace(monotonic=lambda:0),
+                        remember=lambda *_:None,
+                        subprocess=types.SimpleNamespace(run=kill,Popen=launch,CREATE_NO_WINDOW=0,DEVNULL=-3))
+                exec(compile(ast.Module(body=nodes,type_ignores=[]),'worker startup','exec'),ns)
                 with patch('asyncio.sleep',immediate):await ns['_ensure_comfy']()
                 self.assertEqual(len(kills),expected);self.assertEqual(len(launches),expected)
                 if expected:
@@ -86,3 +89,54 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(json.loads((root/'comfy-node-version.json').read_text()),dict(pid=456,revision=revision))
                     await ns['_ensure_comfy']()
                     self.assertEqual(len(kills),1)
+
+    async def test_reaps_unreachable_launcher_then_retries_with_fresh_stdio(self):
+        import gpu_handoff
+        tree=ast.parse(Path(__file__).with_name('worker.py').read_text(encoding='utf-8'))
+        nodes=[n for n in tree.body if getattr(n,'name',None) in (
+            '_ensure_comfy','launch_comfy','stop_owned_comfy','RendererUnavailable')]
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            log=root/'comfy-renderer.log'
+            log.write_text('LLVM ERROR')
+            launches=[]
+            kills=[]
+
+            def launch(args, **kwargs):
+                self.assertEqual(kwargs['stdin'], -3)
+                self.assertEqual(kwargs['stdout'].mode, 'wb')
+                self.assertIs(kwargs['stderr'], kwargs['stdout'])
+                proc=types.SimpleNamespace(pid=len(launches)+10,poll=lambda:None)
+                launches.append(proc)
+                return proc
+
+            def kill(args, **kwargs):
+                kills.append(args)
+                return types.SimpleNamespace(returncode=0)
+
+            async def comfy(path):
+                if len(launches)<2:
+                    raise aiohttp.ClientConnectorError(None, ConnectionRefusedError(10061,'refused'))
+                return {}
+
+            ns=dict(ROOT=root,DATA=root,Path=Path,gpu=gpu_handoff,OWNED=None,hashlib=hashlib,json=json,os=os,
+                    comfy=comfy,asyncio=asyncio,aiohttp=aiohttp,COMFY_START_TIMEOUT=0,
+                    time=types.SimpleNamespace(monotonic=lambda:0),remember=lambda *_:None,
+                    subprocess=types.SimpleNamespace(run=kill,Popen=launch,CREATE_NO_WINDOW=0,DEVNULL=-3))
+            exec(compile(ast.Module(body=nodes,type_ignores=[]),'worker startup','exec'),ns)
+            with self.assertRaisesRegex(ns['RendererUnavailable'],'timed out'):
+                await ns['_ensure_comfy']()
+            self.assertEqual(kills,[['taskkill','/PID','10','/T','/F']])
+            self.assertIsNone(ns['OWNED'])
+            self.assertEqual((root/'comfy-renderer.previous.log').read_text(),'LLVM ERROR')
+            await ns['_ensure_comfy']()
+            self.assertEqual(ns['OWNED'].pid,11)
+            self.assertEqual(json.loads((root/'comfy-node-version.json').read_text())['pid'],11)
+
+            async def timeout(path):
+                raise asyncio.TimeoutError
+            ns['comfy']=timeout
+            with self.assertRaisesRegex(ns['RendererUnavailable'],'has not responded'):
+                await ns['_ensure_comfy']()
+            self.assertEqual(len(kills),1)
+            self.assertEqual(len(launches),2)

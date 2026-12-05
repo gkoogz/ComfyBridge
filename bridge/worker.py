@@ -26,7 +26,7 @@ from civitai_browser import Browser as CivitaiBrowser
 from civitai_requests import Deferred as CivitaiDeferred
 from model_downloads import Downloads as ModelDownloads
 from model_library import Library as ModelLibrary
-from handoff import adopt
+from handoff import adopt, remember
 
 import aiohttp
 from aiohttp import web
@@ -41,6 +41,7 @@ from cancel_recovery import can_recover
 ETA = QueueEta()
 IMPORT_LOCK = asyncio.Lock()
 COMFY_START_LOCK = asyncio.Lock()
+COMFY_START_TIMEOUT = 90
 MAX_VIDEO_UPLOAD = 512*1024*1024
 
 BASE = Path(__file__).resolve().parent
@@ -121,59 +122,98 @@ async def ensure_comfy():
         await _ensure_comfy()
 
 
-async def _ensure_comfy():
-    global OWNED
-    state=gpu.chat_state(DATA)
-    if state.get('gpu') or gpu.granted(DATA,state.get('active')):
-        raise ValueError('Chat is using the GPU. Generation stays queued until the reply finishes.')
-    node=ROOT/'custom_nodes/comfybridge_eros_vsa/__init__.py'
-    checkpoint_node=ROOT/'custom_nodes/comfybridge_checkpoint/__init__.py'
-    revision=hashlib.sha256(b''.join(p.read_bytes() for p in (node,checkpoint_node) if p.is_file())).hexdigest()
-    marker=DATA/'comfy-node-version.json'
-    try:
-        await comfy('/system_stats')
-        try:loaded=json.loads(marker.read_text())
-        except (OSError,ValueError):loaded={}
-        if not revision or OWNED is None or OWNED.poll() is not None or loaded==dict(pid=OWNED.pid,revision=revision):
-            return
-        queue=await comfy('/queue')
-        if queue['queue_running'] or queue['queue_pending']:
-            return
-        # The queue is idle: apply custom-node updates without interrupting work.
-        result=await asyncio.to_thread(subprocess.run,['taskkill','/PID',str(OWNED.pid),'/T','/F'],
-                                      creationflags=subprocess.CREATE_NO_WINDOW,capture_output=True,timeout=20)
-        if result.returncode!=0:
-            raise OSError('Could not reload the updated Eros node safely.')
-        OWNED=None
-    except (aiohttp.ClientError, asyncio.TimeoutError):
-        pass
-    if OWNED is None or OWNED.poll() is not None:
-        env = os.environ.copy()
-        env['COMFYBRIDGE_DATA'] = str(DATA)
-        hip = str(ROOT / 'rocm/6.4')
-        env.update(HIP_PATH=hip, HIP_PATH_64=hip, MIOPEN_FIND_MODE='2', MIOPEN_LOG_LEVEL='3',
-                   TORCH_BACKENDS_CUDNN_ENABLED='0', TORCH_BACKENDS_CUDNN_BENCHMARK='0',
-                   TRITON_OVERRIDE_ARCH='gfx1100', ZLUDA_COMGR_LOG_LEVEL='1')
-        env['PATH'] = ';'.join([hip+'\\bin', hip+'\\lib', hip+'\\lib\\llvm\\bin', env['PATH']])
-        log = open(DATA / 'comfy.log', 'ab')
-        OWNED = subprocess.Popen([str(ROOT/'zluda/zluda.exe'), '--', str(ROOT/'venv/Scripts/python.exe'),
+def launch_comfy():
+    env = os.environ.copy()
+    env['COMFYBRIDGE_DATA'] = str(DATA)
+    hip = str(ROOT / 'rocm/6.4')
+    env.update(HIP_PATH=hip, HIP_PATH_64=hip, MIOPEN_FIND_MODE='2', MIOPEN_LOG_LEVEL='3',
+               TORCH_BACKENDS_CUDNN_ENABLED='0', TORCH_BACKENDS_CUDNN_BENCHMARK='0',
+               TRITON_OVERRIDE_ARCH='gfx1100', ZLUDA_COMGR_LOG_LEVEL='1')
+    env['PATH'] = ';'.join([str(Path(hip)/p) for p in ('bin','lib','lib/llvm/bin')] + [env['PATH']])
+    log = DATA/'comfy-renderer.log'
+    if log.exists():
+        log.replace(DATA/'comfy-renderer.previous.log')
+    # Use a fresh writable file and a valid stdin handle for the native runtime.
+    with log.open('wb') as output:
+        return subprocess.Popen([str(ROOT/'zluda/zluda.exe'), '--', str(ROOT/'venv/Scripts/python.exe'),
             'main.py', '--listen', '127.0.0.1', '--port', '8188', '--use-quad-cross-attention',
             '--reserve-vram', '2', '--disable-async-offload', '--disable-pinned-memory', '--force-fp16',
-            # Release consumed encoder/model outputs instead of retaining tens of GB between stages.
-            '--cache-none', '--preview-method', 'auto'], cwd=ROOT, env=env, stdout=log, stderr=log,
-            creationflags=subprocess.CREATE_NO_WINDOW)
-        log.close()
-    for _ in range(180):
-        await asyncio.sleep(1)
+            '--cache-none', '--preview-method', 'auto'], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+            stdout=output, stderr=output, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+async def stop_owned_comfy():
+    global OWNED
+    if OWNED is None:
+        return
+    if OWNED.poll() is None:
+        result = await asyncio.to_thread(subprocess.run,['taskkill','/PID',str(OWNED.pid),'/T','/F'],
+                                         creationflags=subprocess.CREATE_NO_WINDOW,capture_output=True,timeout=20)
+        if result.returncode and OWNED.poll() is None:
+            raise OSError('Windows could not stop the stalled ComfyUI process. See comfy-renderer.log.')
+    OWNED = None
+
+
+class RendererUnavailable(ValueError):
+    pass
+
+
+async def _ensure_comfy():
+    global OWNED
+    state = gpu.chat_state(DATA)
+    if state.get('gpu') or gpu.granted(DATA,state.get('active')):
+        raise RendererUnavailable('waiting for chat to release the GPU')
+    nodes = ('comfybridge_eros_vsa','comfybridge_checkpoint')
+    revision = hashlib.sha256(b''.join(p.read_bytes() for name in nodes
+        if (p := ROOT/'custom_nodes'/name/'__init__.py').is_file())).hexdigest()
+    marker = DATA/'comfy-node-version.json'
+
+    async def probe():
         try:
-            await comfy('/system_stats')
-            if OWNED is not None:
-                marker.write_text(json.dumps(dict(pid=OWNED.pid,revision=revision)))
+            await asyncio.wait_for(comfy('/system_stats'), timeout=2)
+            return True
+        except aiohttp.ClientConnectorError:
+            return False
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as error:
+            # A listener that accepts connections can still be running work.
+            raise RendererUnavailable('ComfyUI is listening but has not responded') from error
+
+    if await probe():
+        try:
+            loaded = json.loads(marker.read_text())
+        except (OSError,ValueError):
+            loaded = {}
+        if OWNED is None or OWNED.poll() is not None or loaded == dict(pid=OWNED.pid,revision=revision):
             return
-        except (aiohttp.ClientError, asyncio.TimeoutError):
-            if OWNED.poll() is not None:
-                raise ValueError('ComfyUI could not start. See tray monitor and comfy.log.')
-    raise ValueError('ComfyUI startup took too long. Check comfy.log.')
+        queue = await comfy('/queue')
+        if queue['queue_running'] or queue['queue_pending']:
+            return
+        await stop_owned_comfy()
+
+    if OWNED is None or OWNED.poll() is not None:
+        OWNED = launch_comfy()
+        try:
+            remember(DATA, OWNED.pid)
+        except (OSError, ValueError):
+            logging.warning('Could not record the renderer for worker handoff', exc_info=True)
+
+    deadline = time.monotonic() + COMFY_START_TIMEOUT
+    while time.monotonic() < deadline:
+        if await probe():
+            marker.write_text(json.dumps(dict(pid=OWNED.pid,revision=revision)))
+            return
+        if OWNED.poll() is not None:
+            OWNED = None
+            raise RendererUnavailable('ComfyUI exited during startup')
+        await asyncio.sleep(1)
+
+    # The owned process stayed alive without ever serving HTTP. A final probe
+    # protects a renderer that began serving work near the deadline.
+    if await probe():
+        marker.write_text(json.dumps(dict(pid=OWNED.pid,revision=revision)))
+        return
+    await stop_owned_comfy()
+    raise RendererUnavailable('ComfyUI startup timed out and will be retried')
 
 
 async def catalogue():
@@ -483,14 +523,16 @@ async def run_jobs():
                     if not await chat_window(j['id']):
                         continue
             try:
+                update(j['id'], current_node='Checking ComfyUI · queue saved')
                 await ensure_comfy()
-            except (ValueError,OSError,aiohttp.ClientError,asyncio.TimeoutError):
+            except (ValueError,OSError,aiohttp.ClientError,asyncio.TimeoutError,subprocess.SubprocessError) as error:
                 # A renderer that is still restarting must not consume a saved
                 # job as a failure. Keep its recipe and position and retry.
                 status=DB.execute('SELECT status FROM jobs WHERE id=?',(j['id'],)).fetchone()[0]
-                if status=='cancelling':update(j['id'],status='cancelled')
-                elif status in ('pending','running','submitting'):
-                    update(j['id'],current_node='Waiting for ComfyUI to restart · queue saved')
+                if status in ('pending','running','submitting','cancelling'):
+                    logging.warning('Renderer unavailable for job %s: %s', j['id'], error)
+                    reason = str(error) if isinstance(error, RendererUnavailable) else 'ComfyUI connection failed'
+                    update(j['id'],current_node=f'{reason} · queue saved')
                     await asyncio.sleep(5)
                 continue
             if j['status'] == 'pending':
@@ -656,12 +698,18 @@ async def idle_watch():
         if gpu.wants_chat(DATA):
             continue
         if OWNED and OWNED.poll() is None:
-            q = await comfy('/queue')
-            if q['queue_running'] or q['queue_pending']:
+            try:
+                async with COMFY_START_LOCK:
+                    q = await comfy('/queue')
+                    if q['queue_running'] or q['queue_pending'] or IN_FLIGHT or time.monotonic()-LAST_REQUEST < 90:
+                        continue
+                    await stop_owned_comfy()
+            except aiohttp.ClientConnectorError:
+                # Leave the verified launcher for the next worker to recover.
+                pass
+            except (ValueError, OSError, aiohttp.ClientError, asyncio.TimeoutError, subprocess.SubprocessError):
+                logging.warning('Could not check or stop idle ComfyUI', exc_info=True)
                 continue
-            # Only the process tree launched by this worker is ours to stop.
-            subprocess.run(['taskkill', '/PID', str(OWNED.pid), '/T', '/F'],
-                           creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True)
         if MODEL_DOWNLOADS.busy() or CIVITAI_BROWSER.social.busy():continue
         os._exit(0)
 
@@ -911,7 +959,7 @@ async def api(request):
                     j['etaSeconds']=None
                 else:
                     j['progress'],j['current_node']=TRACKER.sample()
-        return web.json_response(dict(protocol=20,build='0.1.0-beta.143',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
+        return web.json_response(dict(protocol=20,build='0.1.0-beta.144',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
     if path.startswith('preview/'):
         job=str(uuid.UUID(path[8:]))
         after=int(request.query.get('after','-1'))
