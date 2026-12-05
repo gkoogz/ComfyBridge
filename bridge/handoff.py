@@ -37,6 +37,12 @@ def adopt(data, root):
     return None
 
 
+def has_local_listener(port):
+    # Windows can time out a loopback connect even when nothing is listening.
+    return any(c.status == psutil.CONN_LISTEN and c.laddr.port == port
+               for c in psutil.net_connections('tcp'))
+
+
 def remember(data, pid):
     try:
         born = psutil.Process(pid).create_time()

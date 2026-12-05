@@ -9,6 +9,7 @@ import tempfile
 import json
 import hashlib
 import os
+from urllib.parse import urlsplit
 from unittest.mock import patch
 import aiohttp
 from cancel_recovery import can_recover
@@ -76,7 +77,7 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
                 def kill(args,**kwargs):kills.append(args);return types.SimpleNamespace(returncode=0)
                 def launch(args,**kwargs):launches.append(args);return types.SimpleNamespace(pid=456,poll=lambda:None)
                 async def immediate(_):pass
-                ns=dict(ROOT=root,DATA=root,Path=Path,gpu=gpu_handoff,OWNED=types.SimpleNamespace(pid=123,poll=lambda:None) if owned else None,
+                ns=dict(ROOT=root,DATA=root,Path=Path,gpu=gpu_handoff,COMFY="http://127.0.0.1:8188",urlsplit=urlsplit,has_local_listener=lambda port:False,OWNED=types.SimpleNamespace(pid=123,poll=lambda:None) if owned else None,
                         hashlib=hashlib,json=json,os=os,comfy=comfy,asyncio=asyncio,aiohttp=aiohttp,
                         COMFY_START_TIMEOUT=90,time=types.SimpleNamespace(monotonic=lambda:0),
                         remember=lambda *_:None,
@@ -116,10 +117,10 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
 
             async def comfy(path):
                 if len(launches)<2:
-                    raise aiohttp.ClientConnectorError(None, ConnectionRefusedError(10061,'refused'))
+                    raise asyncio.TimeoutError
                 return {}
 
-            ns=dict(ROOT=root,DATA=root,Path=Path,gpu=gpu_handoff,OWNED=None,hashlib=hashlib,json=json,os=os,
+            ns=dict(ROOT=root,DATA=root,Path=Path,gpu=gpu_handoff,COMFY="http://127.0.0.1:8188",urlsplit=urlsplit,has_local_listener=lambda port:False,OWNED=None,hashlib=hashlib,json=json,os=os,
                     comfy=comfy,asyncio=asyncio,aiohttp=aiohttp,COMFY_START_TIMEOUT=0,
                     time=types.SimpleNamespace(monotonic=lambda:0),remember=lambda *_:None,
                     subprocess=types.SimpleNamespace(run=kill,Popen=launch,CREATE_NO_WINDOW=0,DEVNULL=-3))
@@ -136,6 +137,7 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
             async def timeout(path):
                 raise asyncio.TimeoutError
             ns['comfy']=timeout
+            ns['has_local_listener']=lambda port:True
             with self.assertRaisesRegex(ns['RendererUnavailable'],'has not responded'):
                 await ns['_ensure_comfy']()
             self.assertEqual(len(kills),1)

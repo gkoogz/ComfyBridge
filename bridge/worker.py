@@ -16,6 +16,7 @@ import time
 import uuid
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 import extension
 import recipes
 import provenance
@@ -26,7 +27,7 @@ from civitai_browser import Browser as CivitaiBrowser
 from civitai_requests import Deferred as CivitaiDeferred
 from model_downloads import Downloads as ModelDownloads
 from model_library import Library as ModelLibrary
-from handoff import adopt, remember
+from handoff import adopt, has_local_listener, remember
 
 import aiohttp
 from aiohttp import web
@@ -167,16 +168,20 @@ async def _ensure_comfy():
     revision = hashlib.sha256(b''.join(p.read_bytes() for name in nodes
         if (p := ROOT/'custom_nodes'/name/'__init__.py').is_file())).hexdigest()
     marker = DATA/'comfy-node-version.json'
+    endpoint = urlsplit(COMFY)
 
     async def probe():
         try:
             await asyncio.wait_for(comfy('/system_stats'), timeout=2)
             return True
-        except aiohttp.ClientConnectorError:
-            return False
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as error:
-            # A listener that accepts connections can still be running work.
-            raise RendererUnavailable('ComfyUI is listening but has not responded') from error
+            if endpoint.hostname in ('127.0.0.1','localhost','::1'):
+                port = endpoint.port or (443 if endpoint.scheme=='https' else 80)
+                if isinstance(error, (aiohttp.ClientConnectorError, asyncio.TimeoutError)):
+                    if not await asyncio.to_thread(has_local_listener, port):
+                        return False
+            # A listening service may still have work in flight.
+            raise RendererUnavailable('ComfyUI has not responded') from error
 
     if await probe():
         try:
@@ -959,7 +964,7 @@ async def api(request):
                     j['etaSeconds']=None
                 else:
                     j['progress'],j['current_node']=TRACKER.sample()
-        return web.json_response(dict(protocol=20,build='0.1.0-beta.144',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
+        return web.json_response(dict(protocol=20,build='0.1.0-beta.145',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
     if path.startswith('preview/'):
         job=str(uuid.UUID(path[8:]))
         after=int(request.query.get('after','-1'))
