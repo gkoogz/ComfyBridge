@@ -1804,11 +1804,55 @@ const CivitaiBrowser=(()=>{
    }
    frame=requestAnimationFrame(step);
   }
+  // Transform only the picture. Keep navigation, playback and scrub controls stationary.
+  const picture=media.closest('.imagePicture,.videoPicture');
+  let scale=1,tx=0,ty=0,pinch=null;
+  const fit=document.createElement('button');
+  fit.className='zoomFit';fit.textContent='1×';fit.hidden=true;
+  fit.setAttribute('aria-label','Reset zoom');hero.append(fit);
+  function zoomTo(z,x,y){
+   scale=Math.min(6,Math.max(1,z));
+   const mx=Math.max(0,(media.offsetWidth*scale-picture.clientWidth)/2);
+   const my=Math.max(0,(media.offsetHeight*scale-picture.clientHeight)/2);
+   tx=Math.max(-mx,Math.min(mx,x));ty=Math.max(-my,Math.min(my,y));
+   fit.hidden=scale===1;
+   hero.classList.toggle('zoomed',scale>1);
+   media.style.transform=scale===1?'':'translate3d('+tx+'px,'+ty+'px,0) scale('+scale+')';
+  }
+  fit.onclick=()=>zoomTo(1,0,0);
+  function fingers(touches){
+   const [a,b=a]=touches;
+   return {x:(a.clientX+b.clientX)/2,y:(a.clientY+b.clientY)/2,d:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY))};
+  }
+  function beginZoom(e){
+   if(!picture||!e.touches.length||(!pinch&&e.touches.length<2&&scale===1)||
+      e.target.closest('.zoomFit,.modelPreviewNavigation,.videoTimeline,input'))return;
+   if(e.cancelable)e.preventDefault();
+   gesture=null;cancelAnimationFrame(frame);reset();
+   const r=picture.getBoundingClientRect();
+   pinch={...fingers(e.touches),cx:r.left+r.width/2,cy:r.top+r.height/2,scale,tx,ty};
+  }
+  hero.addEventListener('touchstart',beginZoom,{passive:false});
+  hero.addEventListener('touchmove',e=>{
+   if(!pinch)return;
+   if(e.cancelable)e.preventDefault();
+   const f=fingers(e.touches),p=pinch;
+   const z=Math.min(6,Math.max(1,p.scale*f.d/p.d));
+   zoomTo(z,f.x-p.cx-(p.x-p.cx-p.tx)*z/p.scale,f.y-p.cy-(p.y-p.cy-p.ty)*z/p.scale);
+  },{passive:false});
+  function endZoom(e){
+   if(!pinch)return;
+   if(e.touches.length){beginZoom(e);return;}
+   pinch=null;gesture=null;
+   if(scale<1.04)zoomTo(1,0,0);
+  }
+  hero.addEventListener('touchend',endZoom,{passive:false});
+  hero.addEventListener('touchcancel',endZoom,{passive:false});
   let suppressVideoClick=0;
   hero.addEventListener('click',e=>{if(video&&Date.now()<suppressVideoClick){e.preventDefault();e.stopPropagation();}},{capture:true});
   hero.addEventListener('dragstart',e=>e.preventDefault());
   hero.addEventListener('pointerdown',e=>{
-   if(window.Desktop)return;
+   if(window.Desktop||pinch||scale>1)return;
    if(!e.isPrimary){gesture=null;reset();return;}
    const touch=e.pointerType==='touch';
    if(e.button!==0||e.target.closest('input,.videoTimeline')||
@@ -1855,6 +1899,7 @@ const CivitaiBrowser=(()=>{
   });
   hero.addEventListener('pointercancel',()=>{gesture=null;reset();});
   return ()=>{
+   if(picture)zoomTo(1,0,0);
    closed=true;cancelAnimationFrame(frame);resize.disconnect();
    media.removeEventListener('load',align);media.removeEventListener('loadedmetadata',align);media.removeEventListener('playergeometry',align);
    scroll.removeEventListener('scroll',onScroll);

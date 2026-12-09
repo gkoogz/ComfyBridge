@@ -384,3 +384,8 @@ header.hasBrowseSubject #headerIdentity{min-height:44px}
 .civitaiResources .differentVersion .resourceName,.civitaiResources .differentVersion .resourceVersion{color:#ffda75}
 .civitaiPromptBlock .modelPreviewPrompt{padding-left:9px;border-left:2px solid var(--mint)}
 .civitaiPromptBlock[data-prompt-kind=negativePrompt] .modelPreviewPrompt{border-left-color:#ff797d}
+
+.civitaiViewer .modelPreviewHero{touch-action:pan-y}
+.civitaiViewer .modelPreviewHero.zoomed{touch-action:none}
+.civitaiViewer .zoomed :is(.imagePicture,.videoPicture){overflow:clip}
+.civitaiViewer .zoomFit{position:absolute;z-index:6;right:14px;bottom:18%;width:44px;height:44px;border-radius:50%;color:white;background:#000a;border:1px solid #ffffff70;font-weight:600}

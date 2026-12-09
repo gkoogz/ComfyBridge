@@ -1,6 +1,6 @@
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const assert=require('node:assert/strict'),path=require('node:path');
-(async()=>{const browser=await chromium.launch();try{
+(async()=>{const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});try{
  for(const width of [390,1400]){
   const p=await browser.newPage({viewport:{width,height:900},hasTouch:width===390}),errors=[];
   p.on('pageerror',e=>errors.push(e.message));
@@ -165,6 +165,18 @@ const assert=require('node:assert/strict'),path=require('node:path');
   assert(await p.locator('.civitaiViewer').evaluate(el=>el.classList.contains('mediaOnly')));
   const hero=await p.locator('.civitaiViewer .modelPreviewHero').boundingBox();
   const x=hero.x+hero.width*.5,y=hero.y+hero.height*.4;
+  if(width===390){
+   const c=await p.context().newCDPSession(p);
+   const touch=(type,...xs)=>c.send('Input.dispatchTouchEvent',{type,touchPoints:xs.map((x,id)=>({x,y,id}))});
+   await touch('touchStart',x-40,x+40);
+   await touch('touchMove',x-100,x+100);await touch('touchEnd');
+   const img=p.locator('.civitaiViewer .modelPreviewHero img');
+   await p.waitForSelector('.zoomFit:visible');
+   const box=await img.boundingBox();assert(box.width>hero.width*1.5);
+   await touch('touchStart',x);await touch('touchMove',x+65);await touch('touchEnd');
+   await p.waitForTimeout(80);assert((await img.boundingBox()).x>box.x+30);
+   await p.click('.zoomFit');assert((await img.boundingBox()).width<=hero.width+1);
+  }
   await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x+45,y,{steps:5});await p.waitForTimeout(120);await p.mouse.up();
   await p.waitForTimeout(260);
   assert.equal(await p.locator('.civitaiViewer').count(),1);
@@ -186,7 +198,16 @@ const assert=require('node:assert/strict'),path=require('node:path');
   await p.waitForTimeout(100);
   const video=await p.locator('.civitaiViewer video').boundingBox(),author=await p.locator('.civitaiViewer .civitaiAuthor').boundingBox();
   assert(author.y-(video.y+video.height)>=40,'Video controls need a scrollable gutter');
-  assert.equal(await p.locator('.modelPreviewHero.isVideo').evaluate(el=>getComputedStyle(el).touchAction),'pan-y pinch-zoom');
+  assert.equal(await p.locator('.modelPreviewHero.isVideo').evaluate(el=>getComputedStyle(el).touchAction),'pan-y');
+  if(width===390){
+   const c=await p.context().newCDPSession(p);
+   const pinch=(type,d)=>c.send('Input.dispatchTouchEvent',{type,touchPoints:d?[-1,1].map((n,id)=>({x:195+n*d,y:video.y+video.height/2,id})):[]});
+   await pinch('touchStart',36);await pinch('touchMove',85);await pinch('touchEnd');
+   await p.waitForSelector('.zoomFit:visible',{timeout:1500});
+   assert((await p.locator('.civitaiViewer video').boundingBox()).width>video.width*2);
+   await pinch('touchStart',85);await pinch('touchMove',30);await pinch('touchEnd');
+   await p.waitForSelector('.zoomFit',{state:'hidden',timeout:1500});
+  }
   if(process.env.BROWSE_SHOTS)await p.screenshot({path:path.join(process.env.BROWSE_SHOTS,'browse-video-'+width+'.png')});
   await p.evaluate(()=>CivitaiBrowser.close());
   assert.deepEqual(errors,[]);await p.close();
