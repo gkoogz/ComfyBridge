@@ -9,7 +9,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4500);
    await p.route('https://bridge.test/**',r=>r.fulfill({path:path.join(__dirname,'../android/assets',new URL(r.request().url()).pathname.slice(1)||'index.html')}));
    await p.addInitScript(d=>{
-    const config={paired:false,device:'pc',version:'0.1.0-beta.151'};
+    const config={paired:false,device:'pc',version:'0.1.0-beta.152'};
     if(!d){window.Native={configuration:()=>JSON.stringify(config),notificationRoute:()=>''};return;}
     window.Desktop=true;window.desktopConfiguration=config;
     const callbacks=[];window.chrome??={};window.chrome.webview={addEventListener:(n,cb)=>callbacks.push(cb),postMessage:m=>{
@@ -45,12 +45,17 @@ const assert=require('node:assert/strict'),path=require('node:path');
    assert.equal(await p.locator('#agentStream img').count(),0);
    assert(await p.evaluate(()=>$('#agentDrawer').offsetWidth===$('#drawer').offsetWidth));
    assert(await p.evaluate(()=>$('#agentSubmit').getBoundingClientRect().right<=innerWidth&&$('#agentSubmit').getBoundingClientRect().bottom<=innerHeight));
+   const centered=async selector=>assert(await p.locator(selector).evaluate(button=>{
+    const b=button.getBoundingClientRect(),s=button.querySelector('path').getBoundingClientRect();
+    return s.width>10&&Math.abs(s.left+s.right-b.left-b.right)<1.1&&Math.abs(s.top+s.bottom-b.top-b.bottom)<1.1;
+   }),selector+' icon is off center');
+   await centered('#agentSubmit');
    if(desktop){
     const columns=()=>p.evaluate(()=>['drawer','agentDrawer','workspace'].map(id=>{
      const el=document.getElementById(id),r=el.getBoundingClientRect();return [r.left,r.right,el.inert];
     }));
     assert.deepEqual(await columns(),[[0,330,false],[330,660,false],[660,1350,false]]);
-    await p.click('#desktopSetup');assert(!await p.locator('#desktopAddress').isVisible());assert(await p.locator('#desktopPower').isVisible());await p.click('#desktopSetup');
+    await centered('#desktopSetup');await p.click('#desktopSetup');await centered('#desktopSetup');assert(!await p.locator('#desktopAddress').isVisible());assert(await p.locator('#desktopPower').isVisible());await p.click('#desktopSetup');
     await p.click('#agentDismiss');assert.equal((await columns())[2][0],330);
     await p.click('#hamburger');
     await p.setViewportSize({width:1024,height:810});await p.waitForTimeout(320);

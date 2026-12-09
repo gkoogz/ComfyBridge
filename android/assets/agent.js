@@ -488,7 +488,7 @@ const Agent=(()=>{
     <div class="agentCompose"><div id="agentStatus"></div>
      <div class="agentInput"><textarea rows="2" id="agentText" placeholder="Ask OpenCode…" aria-label="Message OpenCode"></textarea>
      <div class="agentControls"><button id="agentMode">Agent</button><button id="agentModel">Default model</button>
-      <button id="agentStop" aria-label="Stop Agent" hidden>■</button><button class="green" id="agentSubmit" aria-label="Send message">↑</button></div></div>
+      <button id="agentStop" aria-label="Stop Agent" hidden>■</button><button class="green" id="agentSubmit" aria-label="Send message"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button></div></div>
     </div></div>`;
   $('#agentStream').onclick=e=>{const t=e.target.closest('.agentTool summary');if(t)t.parentNode.dataset.manual='1';};
   $('#agentStart').onclick=$('#agentNew').onclick=newSession;

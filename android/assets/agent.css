@@ -197,7 +197,11 @@ body[data-page=agent] #workspace>header{container-type:inline-size}
  .agentWorking{animation-duration:4s}
 }
 @keyframes stepFade{from{opacity:.65}}
-.desktop #desktopSetup{min-height:32px;padding:3px 10px;margin-left:auto}
+.desktop #desktopSetup{flex:none;width:36px;height:36px;min-height:36px;padding:0;margin-left:auto;display:grid;place-items:center}
+.agentThread #agentSubmit:not([hidden]){display:grid;place-items:center}
+#desktopSetup svg,#agentSubmit svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+#desktopSetup[aria-expanded=false] svg{transform:rotate(180deg)}
+#agentSubmit svg{width:24px;height:24px;stroke-width:2.75}
 .desktop .desktopServer.setupFolded>:not(.desktopServerHead,#desktopError){display:none!important}
 #bridgeCommands button[data-action=stop]{flex:1.35;white-space:nowrap}
 .desktop #bridgeCommands button[data-action=stop]{flex:1.35}

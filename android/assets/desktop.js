@@ -48,10 +48,10 @@ async function initDesktop(){
  const chatControls=document.createElement('div');chatControls.className='desktopChatControls';chatControls.innerHTML='<label for="desktopChatModel">Local chat model</label><select id="desktopChatModel" aria-label="Local chat model"></select><small id="desktopChatHint">Checking installed models…</small>';
  $('.desktopServer').append(chatControls);
  const setup=document.createElement('button');setup.id='desktopSetup';setup.title='Connection settings';
+ setup.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 15.5 12 8.5 19 15.5"/></svg>';
  const foldSetup=folded=>{
   $('.desktopServer').classList.toggle('setupFolded',folded);
   setup.setAttribute('aria-expanded',String(!folded));setup.setAttribute('aria-label',folded?'Show connection settings':'Hide connection settings');
-  setup.textContent=folded?'⌄':'⌃';
  };
  $('.desktopServerHead').append(setup);foldSetup(localStorage.getItem('setupFolded')==='1');
  setup.onclick=()=>{const folded=setup.getAttribute('aria-expanded')==='true';foldSetup(folded);localStorage.setItem('setupFolded',folded?'1':'0');};
