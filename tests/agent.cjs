@@ -9,7 +9,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4500);
    await p.route('https://bridge.test/**',r=>r.fulfill({path:path.join(__dirname,'../android/assets',new URL(r.request().url()).pathname.slice(1)||'index.html')}));
    await p.addInitScript(d=>{
-    const config={paired:false,device:'pc',version:'0.1.0-beta.150'};
+    const config={paired:false,device:'pc',version:'0.1.0-beta.151'};
     if(!d){window.Native={configuration:()=>JSON.stringify(config),notificationRoute:()=>''};return;}
     window.Desktop=true;window.desktopConfiguration=config;
     const callbacks=[];window.chrome??={};window.chrome.webview={addEventListener:(n,cb)=>callbacks.push(cb),postMessage:m=>{
@@ -95,16 +95,17 @@ const assert=require('node:assert/strict'),path=require('node:path');
    await p.waitForSelector('#agentStop');await p.waitForTimeout(650);
    assert.equal(await p.locator('.toolRun > summary').first().textContent(),'execute × 4');
    assert.equal(await p.locator('.toolRun').count(),1);
-   assert(await p.locator('.toolRun > .agentTool pre').isVisible());
+   assert.equal(await p.locator('.toolRun details').count(),0);
+   assert.equal(await p.locator('.toolOutputs > section').count(),4);
+   assert(await p.locator('.toolOutputs pre').last().isVisible());
    await p.click('.toolRun > summary');await p.evaluate(()=>Agent.connection(true));await p.waitForTimeout(200);
-   assert(!await p.locator('.toolRun > .agentTool pre').isVisible());
-   await p.click('.toolRun > summary');await p.click('.earlierSteps > summary');
-   assert.equal(await p.locator('.earlierSteps .agentTool').count(),3);
-   assert(await p.locator('.earlierSteps .agentTool').first().evaluate(d=>{
-    const r=d.getBoundingClientRect(),b=d.querySelector('b').getBoundingClientRect();
+   assert(!await p.locator('.toolOutputs').isVisible());
+   assert(await p.locator('.toolRun').evaluate(d=>{
+    const r=d.getBoundingClientRect(),b=d.querySelector('summary').getBoundingClientRect();
     return r.height<=36&&Math.abs((r.top+r.bottom-b.top-b.bottom)/2)<1;
    }));
-   assert.equal(await p.locator('.agentWorking').evaluate(el=>getComputedStyle(el).animationName),'shine');
+   await p.click('.toolRun > summary');
+   assert.deepEqual(await p.locator('.toolOutputs pre').evaluateAll(nodes=>nodes.map(n=>n.textContent.split('\n')[0])),['step 0','step 1','step 2','last']);
    for(const sel of ['h2','ul li','pre code'])assert(await p.locator('#agentStream '+sel).count());
    await p.click('#agentRate');await p.waitForSelector('#meterDetail');await p.keyboard.press('Escape');
    for(const delivery of ['steer','queue']){

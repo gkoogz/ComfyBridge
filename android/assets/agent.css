@@ -181,10 +181,10 @@ body[data-page=agent] #workspace>header{container-type:inline-size}
 #agentStream summary b{font:inherit}
 #agentStream summary small{float:none;margin:0 0 0 auto;color:var(--muted);font:400 11px/18px system-ui}
 .agentTool pre{padding:9px 12px;line-height:1.45;max-height:min(30vh,280px);font-size:12px}
-#agentStream .toolRun>.agentTool>summary{display:none}
-.toolRun>.agentTool{border:0;border-radius:0}
-#agentStream .earlierSteps>summary{font-weight:400;color:var(--muted);font-size:12px;min-height:28px;padding:4px 12px 4px 28px}
-.earlierSteps>.agentTool{margin:4px 8px 5px 24px}
+.toolOutputs{max-height:min(36vh,340px);overflow:auto;touch-action:pan-y pinch-zoom}
+.toolOutputs section{border-top:1px solid #243137;padding:8px 12px;background:#101619}
+.toolOutputs small{display:block;font:500 11px/16px system-ui;color:var(--muted)}
+.toolOutputs pre{padding:0;margin:4px 0 0;font:12px/1.45 Consolas,monospace}
 .stepIn{animation:stepUp .19s ease-out}
 .stepDone,.settle{animation:finishGlow .3s ease-out}
 .settle pre{animation:stowStep .3s forwards}

@@ -150,7 +150,12 @@ const Agent=(()=>{
     if(now-prev>=32||ratio===1){
      const follow=el.scrollHeight-el.scrollTop-el.clientHeight<90;
      const value=text.slice(0,before.length+Math.ceil((text.length-before.length)*ratio));
-     if(tool){view.textContent=value;view.scrollTop=view.scrollHeight;}
+     if(tool){
+      const list=view.closest('.toolOutputs');
+      const pinned=list&&list.scrollHeight-list.scrollTop-list.clientHeight<12;
+      view.textContent=value;view.scrollTop=view.scrollHeight;
+      if(pinned)list.scrollTop=list.scrollHeight;
+     }
      else view.innerHTML=markdown.render(value);
      if(follow)el.scrollTop=el.scrollHeight;
      prev=now;
@@ -167,7 +172,7 @@ const Agent=(()=>{
    if(t===tail)t.open=true;
    else if(t.open&&!t.classList.contains('settle')){
     if(!animate)t.open=false;
-    else{t.classList.add('settle');setTimeout(()=>{if(!t.dataset.manual&&!t.parentElement?.matches('.toolRun'))t.open=false;t.classList.remove('settle');},300);}
+    else{t.classList.add('settle');setTimeout(()=>{if(!t.dataset.manual)t.open=false;t.classList.remove('settle');},300);}
    }
   }
   // Tool runs span messages. Keep slots for the next incremental patch.
@@ -179,16 +184,17 @@ const Agent=(()=>{
     const title=document.createElement('summary');
     title.textContent=name+' × '+run.length;
     title.onclick=()=>{first.runOpen=!group.open;};
-    const earlier=document.createElement('details');
-    earlier.className='earlierSteps';earlier.open=!!first.historyOpen;
-    earlier.innerHTML='<summary>Earlier steps</summary>';
-    earlier.firstChild.onclick=()=>{first.historyOpen=!earlier.open;};
-    first.before(group);group.append(title,earlier);
-    for(const t of run){
-     t.slotMarker=document.createComment('tool');t.before(t.slotMarker);
-     (t===last?group:earlier).append(t);
-    }
-    last.classList.remove('settle');last.open=true;
+    const list=document.createElement('div');list.className='toolOutputs';
+    first.before(group);group.append(title,list);
+    group.tools=run;
+    run.forEach((t,i)=>{
+     const row=document.createElement('section'),label=document.createElement('small');
+     label.textContent=(i+1)+' / '+run.length+' · '+$('summary small',t).textContent;
+     t.slotMarker=document.createComment('tool');t.replaceWith(t.slotMarker);
+     row.append(label,$('pre',t));list.append(row);
+    });
+    if(group.open)list.scrollTop=first.outputTop??list.scrollHeight;
+    group.ontoggle=()=>{if(group.open&&first.outputTop==null)list.scrollTop=list.scrollHeight;};
    }
    run=[];name='';
   }
@@ -205,9 +211,12 @@ const Agent=(()=>{
  }
  function unpack(el){
   for(const group of $$('.toolRun',el)){
-   for(const t of $$('.agentTool',group)){
+   const list=$('.toolOutputs',group);
+   if(group.open)group.tools[0].outputTop=list.scrollHeight-list.clientHeight-list.scrollTop>12?list.scrollTop:null;
+   group.tools.forEach((t,i)=>{
+    t.append($('pre',list.children[i]));
     t.slotMarker.replaceWith(t);delete t.slotMarker;
-   }
+   });
    group.remove();
   }
  }
@@ -237,7 +246,7 @@ const Agent=(()=>{
     node.outerHTML=html;
     const fresh=$('[data-mid="'+CSS.escape(m.id)+'"]',el);
     fresh.source=html;fresh.payload=m;$$('.agentTool',fresh).forEach((d,i)=>{
-     const prior=$$('.agentTool',node)[i];d.runOpen=prior?.runOpen;d.historyOpen=prior?.historyOpen;
+     const prior=$$('.agentTool',node)[i];d.runOpen=prior?.runOpen;d.outputTop=prior?.outputTop;
      d.open=!!opened[i]?.[0];if(opened[i]?.[1])d.dataset.manual='1';
      if(animate&&!opened[i])d.classList.add('stepIn');
      if(animate&&opened[i]&&opened[i][2]!==$('small',d)?.textContent)d.classList.add('stepDone');
