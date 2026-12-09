@@ -2,6 +2,8 @@
 // One OpenCode service and one authoritative PC queue. No provider credentials in WebView storage.
 const Agent=(()=>{
  const wide=()=>!!window.Desktop&&matchMedia('(min-width:881px)').matches;
+ const dualScreen=matchMedia('(min-width:1140px)');
+ const dual=()=>!!window.Desktop&&dualScreen.matches;
  const rpc=(action,data={})=>api('agent/'+action,data);
  const opened=()=>$('#agentDrawer').classList.contains('open');
  const short=n=>n>=1000?(n/1000).toFixed(n>=10000?0:1)+'k':String(n);
@@ -18,7 +20,7 @@ const Agent=(()=>{
  };
  function sidebar(show){
   $('#agentDrawer').classList.toggle('open',show);
-  $('#agentDrawer').inert=!show;
+  $('#agentDrawer').inert=!show||$('#drawer').classList.contains('open');
   $('#agentShade').hidden=!show||wide();
   document.body.classList.toggle('agentPinned',show&&wide());
   $('#hamburger').setAttribute('aria-expanded',String(show));
@@ -320,7 +322,10 @@ const Agent=(()=>{
   $('#agentStart').onclick=$('#agentNew').onclick=newSession;
   $('#agentShade').onclick=$('#agentDismiss').onclick=()=>sidebar(false);
   $('#agentBridge').onclick=()=>drawer(true);
-  $('#agentQueue').onclick=()=>{sidebar(true);drawer(true);};
+  $('#agentQueue').onclick=()=>{
+   if(dual()){$('#queueList')?.scrollIntoView({block:'nearest'});poll();return;}
+   sidebar(true);drawer(true);
+  };
   $('#agentContext').onclick=()=>toast($('#agentContext').title);
   $('#agentList').onclick=e=>{
    const target=e.target.closest('button');
@@ -349,10 +354,15 @@ const Agent=(()=>{
   if(wide())sidebar(true);
   connection(connected);
  }
+ dualScreen.addEventListener('change',()=>{
+  if(!window.Desktop||!hasPage())return;
+  drawer(false);
+  if(dual())sidebar(true);
+ });
  window.addEventListener('resize',()=>{if(hasPage())sidebar(opened());});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&hasPage()){nextList=0;wake();}});
  document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&hasPage()&&!$('#modal').open&&!$('#drawer').classList.contains('open')&&opened())sidebar(false);
  });
- return {render,leave,connection,openJob,sidebar,layer,isOpen:opened};
+ return {render,leave,connection,openJob,sidebar,layer,dual,isOpen:opened};
 })();

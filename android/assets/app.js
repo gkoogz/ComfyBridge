@@ -95,7 +95,7 @@ async function init(){
 }
 function drawer(open){
  const panel=$('#drawer');
- if(window.Desktop&&page!=='agent'){panel.inert=false;panel.classList.remove('open');$('#shade').hidden=true;$('#workspace').inert=false;return;}
+ if(window.Desktop&&(page!=='agent'||Agent.dual())){if(page==='agent')Agent.layer(false);panel.inert=false;panel.classList.remove('open');$('#shade').hidden=true;$('#workspace').inert=false;return;}
  panel.inert=!open;panel.classList.toggle('open',open);if(page==='agent')Agent.layer(open);$('#shade').hidden=!open;
  $('#hamburger').setAttribute('aria-expanded',String(open));
  if(open&&connected)poll();

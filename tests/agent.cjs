@@ -8,7 +8,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4500);
    await p.route('https://bridge.test/**',r=>r.fulfill({path:path.join(__dirname,'../android/assets',new URL(r.request().url()).pathname.slice(1)||'index.html')}));
    await p.addInitScript(d=>{
-    const config={paired:false,device:'pc',version:'0.1.0-beta.147'};
+    const config={paired:false,device:'pc',version:'0.1.0-beta.148'};
     if(!d){window.Native={configuration:()=>JSON.stringify(config),notificationRoute:()=>''};return;}
     window.Desktop=true;window.desktopConfiguration=config;
     const callbacks=[];window.chrome??={};window.chrome.webview={addEventListener:(n,cb)=>callbacks.push(cb),postMessage:m=>{
@@ -43,6 +43,19 @@ const assert=require('node:assert/strict'),path=require('node:path');
    assert.equal(await p.locator('#agentStream img').count(),0);
    assert(await p.evaluate(()=>$('#agentDrawer').offsetWidth===$('#drawer').offsetWidth));
    assert(await p.evaluate(()=>$('#agentSubmit').getBoundingClientRect().right<=innerWidth&&$('#agentSubmit').getBoundingClientRect().bottom<=innerHeight));
+   if(desktop){
+    const columns=()=>p.evaluate(()=>['drawer','agentDrawer','workspace'].map(id=>{
+     const el=document.getElementById(id),r=el.getBoundingClientRect();return [r.left,r.right,el.inert];
+    }));
+    assert.deepEqual(await columns(),[[0,330,false],[330,660,false],[660,1350,false]]);
+    await p.click('#agentDismiss');assert.equal((await columns())[2][0],330);
+    await p.click('#hamburger');
+    await p.setViewportSize({width:1024,height:810});await p.waitForTimeout(320);
+    assert.equal((await columns())[2][0],330);
+    await p.click('#agentBridge');await p.waitForSelector('#drawer.open');
+    await p.setViewportSize({width:1140,height:810});await p.waitForTimeout(320);
+    assert.deepEqual(await columns(),[[0,330,false],[330,660,false],[660,1140,false]]);
+   }
    if(!desktop){
     const c=await p.context().newCDPSession(p);
     async function swipe(dx,x=33){

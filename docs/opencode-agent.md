@@ -21,7 +21,7 @@ To disable Agent, let accepted jobs finish and rerun the command with `--unlink`
 ## Use Agent
 
 - Choose **Agent** above Browse. Tap a session or use **New session** to choose a PC folder. Search, page through older conversations, or open **Archived**. Use the session menu to rename, archive or restore a conversation.
-- Swipe right to show OpenCode sessions. Swipe right again to bring the ComfyBridge menu and PC Queue over that drawer. Swipe left to dismiss one layer. On a wide PC, sessions sit beside the conversation. The queue count also opens PC Queue.
+- Swipe right to show OpenCode sessions. Swipe right again to bring the ComfyBridge menu and PC Queue over that drawer. Swipe left to dismiss one layer. At desktop widths of 1,140 pixels and up, ComfyBridge stays on the left, sessions sit in the middle and the conversation stays on the right. Close the sessions column with × for more writing space. The queue count also opens PC Queue.
 - Send a message, see live replies, expand tool steps, answer requests and queue follow-ups. Open **Automations** for existing schedules or to schedule a prompt in the selected session. OpenCode manages the timers. New prompts support a one-time instant, a repeat interval or a cron expression.
 - The context ring shows the last reported model step's token count against that model's configured window. Tap the ring for exact numbers. Live tok/s uses an approximate ten-second text, tool and reasoning event rate. At rest, the meter uses reported output tokens and step timings when available. The original meter stays installed in OpenCode.
 - Notes remain in **Image** and **Video**. Swipe left from the editor or use the right caret by the prompt controls.

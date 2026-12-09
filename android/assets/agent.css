@@ -107,4 +107,14 @@ body[data-page=agent] #main{width:100%;padding:0;margin:0 auto;max-width:920px;f
 @media(max-width:360px){body[data-page=agent] #workspace>header{padding-inline:5px;gap:5px}#agentMeters:not([hidden]){gap:3px}body[data-page=agent] #pageTitle{font-size:16px}}
 @media(prefers-reduced-motion:reduce){#agentDrawer{transition:none}}
 
+/* At 1140px the conversation retains at least 480px next to both drawers. */
+@media(min-width:1140px){
+ .desktop body[data-page=agent] #drawer{transform:none!important;transition:none}
+ .desktop body[data-page=agent] #agentDrawer{left:var(--agent-width)}
+ .desktop body[data-page=agent] #workspace{left:var(--agent-width)}
+ .desktop body[data-page=agent].agentPinned #workspace{left:calc(2 * var(--agent-width))}
+ .desktop body[data-page=agent] #agentBridge{display:none}
+ .desktop body[data-page=agent].agentPinned #hamburger{display:none!important}
+}
+
 #agentStream,#agentList,#agentPending,#agentQuestions,.agentTool pre{touch-action:pan-y pinch-zoom}
