@@ -537,8 +537,12 @@ async def run_jobs():
                     if not await chat_window(j['id']):
                         continue
                 await AGENTS.run(j, release_for_chat)
-            except (OSError, aiohttp.ClientError, asyncio.TimeoutError, sqlite3.Error):
-                update(j['id'], current_node='Reconnecting to OpenCode · queue saved')
+            except sqlite3.Error:
+                logging.exception('Agent queue storage is busy. Retrying.')
+                await asyncio.sleep(3)
+            except (OSError, aiohttp.ClientError, asyncio.TimeoutError):
+                stage = 'Waiting for renderer memory' if AGENTS.status(j['id'])=='pending' else 'Reconnecting to OpenCode · queue saved'
+                update(j['id'], current_node=stage)
                 await asyncio.sleep(3)
             except (ValueError, KeyError, TypeError) as e:
                 update(j['id'], status='error', error=str(e)[:300], current_node='OpenCode request failed')
@@ -1030,7 +1034,7 @@ async def api(request):
                     j['etaSeconds']=None
                 else:
                     j['progress'],j['current_node']=TRACKER.sample()
-        return web.json_response(dict(protocol=20,build='0.1.0-beta.148',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
+        return web.json_response(dict(protocol=20,build='0.1.0-beta.149',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
     if path.startswith('preview/'):
         job=str(uuid.UUID(path[8:]))
         after=int(request.query.get('after','-1'))

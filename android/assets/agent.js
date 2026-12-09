@@ -7,6 +7,7 @@ const Agent=(()=>{
  const rpc=(action,data={})=>api('agent/'+action,data);
  const opened=()=>$('#agentDrawer').classList.contains('open');
  const short=n=>n>=1000?(n/1000).toFixed(n>=10000?0:1)+'k':String(n);
+ let clock, failures=0;
  const drafts=new Map(),receipts=new Map();
  let list=[],config={},sid='',last=null,archived=false,search='',cursor=null,older=null;
  let generation=0,listSeq=0,viewSeq=0,nextList=0,timer,working=false,scope='',revision='',known={};
@@ -19,7 +20,7 @@ const Agent=(()=>{
   return secs<60?'now':secs<3600?Math.floor(secs/60)+'m':secs<86400?Math.floor(secs/3600)+'h':new Date(ms).toLocaleDateString(undefined,{month:'short',day:'numeric'});
  };
  function sidebar(show){
-  $('#agentDrawer').classList.toggle('open',show);
+  document.body.classList.toggle('sessionsShown',show);$('#agentDrawer').classList.toggle('open',show);
   $('#agentDrawer').inert=!show||$('#drawer').classList.contains('open');
   $('#agentShade').hidden=!show||wide();
   document.body.classList.toggle('agentPinned',show&&wide());
@@ -32,7 +33,7 @@ const Agent=(()=>{
   $('#hamburger').setAttribute('aria-expanded',String(above||opened()));
  }
  function leave(){
-  generation++;viewSeq++;listSeq++;clearTimeout(timer);working=false;
+  clearInterval(clock);closeFloats();generation++;viewSeq++;listSeq++;clearTimeout(timer);working=false;
   sidebar(false);$('#agentMeters').hidden=true;$('#workspace').inert=false;
   $('#hamburger').setAttribute('aria-controls','drawer');
   $('#hamburger').setAttribute('aria-label','Open menu');
@@ -53,17 +54,19 @@ const Agent=(()=>{
  }
  function buttons(){
   if(!hasPage())return;
+  const showStop=!!$('#agentStop').dataset.job&&!$('#agentText').value.trim();
+  $('#agentStop').hidden=!showStop;$('#agentSubmit').hidden=showStop;
   $('#agentSubmit').disabled=working||!connected||!$('#agentText').value.trim();
-  $('#agentSubmit').setAttribute('aria-label',running()?'Queue message':'Send message');
+  $('#agentSubmit').setAttribute('aria-label',last?.busy?'Steer or queue message':'Send message');
   $('#agentTimers').disabled=$('#agentNew').disabled=!connected;
  }
  function drawList(){
   const el=$('#agentList'),active=new Set(config.active||[]),pending=config.jobs||[];
   const html=list.map(s=>{
    const job=pending.find(j=>j.session===s.id),busy=active.has(s.id)||job;
-   return `<button data-agent-session="${esc(s.id)}" class="${s.id===sid?'chosen':''}" aria-current="${s.id===sid}">
-     <span><strong>${esc(metaText(s))}</strong><small>${esc(s.directory?.split(/[\\/]/).pop()||'PC')}</small></span>
-     <small>${busy?job?.status==='pending'?'Queued':'<i class="spinner"></i>':when(s.time.updated)}</small></button>`;
+   return `<div class="sessionRow"><button data-agent-session="${esc(s.id)}" class="${s.id===sid?'chosen':''}" aria-current="${s.id===sid}">
+     <span><strong>${esc(metaText(s))}</strong></span>${config.scheduled?.includes(s.id)?'<i class="scheduleClock" title="Scheduled" aria-label="Scheduled"></i>':''}
+     <small>${busy?job?.status==='pending'?'Queued':'<i class="spinner"></i>':when(s.time.updated)}</small></button><button class="boxSession" data-box="${esc(s.id)}" aria-label="${archived?'Restore':'Archive'} session" ${busy?'disabled':''}><svg viewBox="0 0 24 24"><path d="M3 4h18v4H3zM5 8v12h14V8M9 12h6"/>${archived?'<path d="m9 17 3-3 3 3"/>':''}</svg></button></div>`;
   }).join('')+(!list.length?`<p>${connected?'No matching sessions':'Connect to the PC to see sessions.'}</p>`:'')+
    (cursor?'<button id="agentMore">More sessions</button>':'');
   if(el.dataset.signature===html)return;
@@ -81,10 +84,11 @@ const Agent=(()=>{
    cursor=data.cursor||null;
    problem();drawList();meters();buttons();
    if(!data.gated)$('#agentLink').textContent='OpenCode connected · restart OpenCode to activate the shared queue.';
-   if(!sid&&!search&&!archived&&list.length)select(list[0].id,false);
+   if(!$('#automationPage')&&!sid&&!search&&!archived&&list.length)select(list[0].id,false);
   }catch(e){if(token===listSeq)problem(e.message);}
  }
  function select(id,close=true){
+  returnChat();closeFloats();
   if(close&&!wide())sidebar(false);
   if(id!==sid||!last){
    sid=id;last=null;older=null;revision='';known={};viewSeq++;
@@ -113,18 +117,83 @@ const Agent=(()=>{
   $('#agentRate').title=stats.live?'Estimated over the last 10 seconds':'Last turn, excluding tools';
   $('#agentQueue span').textContent=last?.queueCount??config.queueCount??0;
   const j=last?.jobs?.find(j=>j.session===sid);
-  $('#agentStatus').textContent=j?.stage||(last?.busy?'Working…':last?.session?.directory||'');
+  if(!stats.live||j?.status==='pending')$('#agentStatus').textContent=j?.stage||(last?.busy?'Working…':last?.session?.directory||'');
   $('#agentStop').hidden=!j||(!j.mine&&!window.Desktop);
-  $('#agentStop').dataset.job=j?.id||'';
+  $('#agentStop').dataset.job=j&&(j.mine||window.Desktop)?j.id:'';
+  updateMeter(stats,j,summary);
   const m=last?.session?.model;
   $('#agentModel').textContent=config.models?.find(x=>x.id===m?.id&&x.providerID===m.providerID)?.name||m?.id||'Default model';
   $('#agentMode').textContent=last?.session?.agent||'Agent';
   $('#agentModel').disabled=$('#agentMode').disabled=!sid||!!running();
   buttons();
  }
- function prose(text){
-  // Render only escaped text. Tool output and model text cannot create WebView controls or links.
-  return esc(text).split(/```[^\n]*\n|```/).map((s,i)=>i%2?'<pre>'+s+'</pre>':s.replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>').replace(/`([^`\n]+)`/g,'<code>$1</code>')).join('');
+ const markdown=window.markdownit({html:false,linkify:false,breaks:true});
+ markdown.disable(['image','link','autolink']);
+ function prose(text){return text?'<div class="agentProse">'+markdown.render(text)+'</div>':'';}
+ function smooth(node,m,old){
+  if(!last?.busy||m.type!=='assistant')return;
+  const el=$('#agentStream');
+  const parts=m.parts||[];
+  const targets=$$('.agentProse,.agentTool',node);
+  if(parts.length!==targets.length)return;
+  targets.forEach((target,i)=>{
+   const part=parts[i],prior=old?.parts?.[i],tool=part.type==='tool';
+   const raw=p=>!p?'':tool?[p.input,p.output].filter(Boolean).join('\n'):p.text||'';
+   const text=raw(part),before=raw(prior);
+   if(!text||text===before||!text.startsWith(before))return;
+   const view=tool?$('pre',target):target;
+   const start=performance.now(),duration=Math.max(85,Math.min(460,17000/Math.sqrt(text.length-before.length)));
+   let prev=0;
+   function frame(now){
+    if(!view.isConnected)return;
+    const ratio=Math.min(1,(now-start)/duration);
+    if(now-prev>=32||ratio===1){
+     const follow=el.scrollHeight-el.scrollTop-el.clientHeight<90;
+     const value=text.slice(0,before.length+Math.ceil((text.length-before.length)*ratio));
+     if(tool){view.textContent=value;view.scrollTop=view.scrollHeight;}
+     else view.innerHTML=markdown.render(value);
+     if(follow)el.scrollTop=el.scrollHeight;
+     prev=now;
+    }
+    if(ratio<1)requestAnimationFrame(frame);
+   }
+   frame(start);
+  });
+ }
+ function organize(el,animate){
+  const tools=$$('.agentTool',el),tail=tools.at(-1);
+  for(const t of tools){
+   if(t.dataset.manual)continue;
+   if(t===tail)t.open=true;
+   else if(t.open&&!t.classList.contains('settle')){
+    if(!animate)t.open=false;
+    else{t.classList.add('settle');setTimeout(()=>{if(!t.dataset.manual)t.open=false;t.classList.remove('settle');},300);}
+   }
+  }
+  // Group adjacent tool-only steps. Leave the newest card visible outside.
+  const oldGroups=new Map($$('.toolRun',el).map(g=>[g.dataset.start,g.open]));
+  for(const g of $$('.toolRun',el))g.replaceWith(...Array.from(g.children).slice(1));
+  let run=[],name='';
+  function finish(){
+   if(run.length>=2){
+    const group=document.createElement('details');group.className='toolRun';group.dataset.start=run[0].dataset.mid||run[0].dataset.key;
+    group.open=oldGroups.get(group.dataset.start)??false;
+    const title=document.createElement('summary');title.textContent=name+' × '+run.length;
+    group.append(title);run[0].before(group);group.append(...run);
+   }
+   run=[];
+  }
+  for(const parent of [...$$('.agentMessage',el),el]){
+   let index=0;
+   for(const n of Array.from(parent.children)){
+   const tool=n.matches('.agentTool')?n:n.childElementCount===1?n.querySelector(':scope > .agentTool'):null;
+   if(tool===n)n.dataset.key=parent.dataset.mid+'-'+index++;
+   const label=tool&&tool!==tail?$('b',tool).textContent:'';
+   if(!label||label!==name)finish();
+   name=label;if(label)run.push(n);
+  }
+   finish();
+  }
  }
  function message(m){
   if(m.type==='idle')return m.outcome==='succeeded'?'':`<div class="agentEvent" data-mid="${esc(m.id)}">${esc(m.outcome)}</div>`;
@@ -138,21 +207,31 @@ const Agent=(()=>{
   const initial=data.reset||!!$('.agentEmpty',el);if(initial)el.replaceChildren();
   const existing=new Map($$('[data-mid]',el).map(n=>[n.dataset.mid,n]));
   if(prepend||!existing.size)older=data.cursor||null;
-  let first=el.firstChild;
+  const animate=!initial&&!prepend&&!data.reset;
+  const first=el.firstChild;
+  if(!data.messages.length&&!initial&&!prepend)return;
   for(const m of data.messages){
    const html=message(m);if(!html)continue;
    const node=existing.get(m.id);
    if(node){
     if(node.source===html)continue;
-    const opened=$$('details',node).map(d=>d.open);
+    const opened=$$('.agentTool',node).map(d=>[d.open,d.dataset.manual,d.querySelector('small')?.textContent]);
+    const old=node.payload;
     node.outerHTML=html;
     const fresh=$('[data-mid="'+CSS.escape(m.id)+'"]',el);
-    fresh.source=html;$$('details',fresh).forEach((d,i)=>d.open=!!opened[i]);
+    fresh.source=html;fresh.payload=m;$$('.agentTool',fresh).forEach((d,i)=>{
+     d.open=!!opened[i]?.[0];if(opened[i]?.[1])d.dataset.manual='1';
+     if(animate&&!opened[i])d.classList.add('stepIn');
+     if(animate&&opened[i]&&opened[i][2]!==$('small',d)?.textContent)d.classList.add('stepDone');
+    });
+    if(animate)smooth(fresh,m,old);
    }else{
     const tpl=document.createElement('template');tpl.innerHTML=html;
-    const item=tpl.content.firstElementChild;item.source=html;el.insertBefore(item,prepend?first:null);
+    const item=tpl.content.firstElementChild;item.source=html;item.payload=m;el.insertBefore(item,prepend?first:null);
+    if(animate){item.classList.add('stepIn');smooth(item,m);}
    }
   }
+  if(data.messages.length)organize(el,animate);
   $('#agentOlder').hidden=!older;
   if(!el.childElementCount)el.innerHTML='<div class="agentEmpty"><strong>What would you like to work on?</strong><small>OpenCode runs on your PC.</small></div>';
   if(prepend)el.scrollTop+=el.scrollHeight-before;
@@ -189,9 +268,9 @@ const Agent=(()=>{
   try{
    const data=await rpc('view',{session:sid,revision,known});
    if(token!==viewSeq||!hasPage())return;
-   if(data.unchanged){problem();return;}
+   failures=0;if(data.unchanged){problem();return;}
    if(data.session){
-    revision=data.revision||'';known=data.versions||{};
+    data.received=Date.now();revision=data.revision||'';known=data.versions||{};
     last=data;$('#agentTitle').textContent=metaText(data.session);
     showMessages(data);questions(data);
     const unsent=data.jobs.filter(j=>j.session===sid&&j.text&&!data.inbox.some(i=>i.text===j.text));
@@ -199,7 +278,7 @@ const Agent=(()=>{
     for(const b of $$('[data-drop]'))b.onclick=()=>cancel(b.dataset.drop);
     meters();problem();
    }
-  }catch(e){if(token===viewSeq)problem(e.message);}
+  }catch(e){if(token===viewSeq&&(!last||++failures>=3))problem(e.message);}
  }
  function wake(){
   clearTimeout(timer);const token=++generation;
@@ -224,24 +303,25 @@ const Agent=(()=>{
  function resize(){
   const input=$('#agentText');input.style.height='auto';input.style.height=Math.min(input.scrollHeight+3,180)+'px';buttons();
  }
- async function send(){
+ async function send(delivery='queue'){
   if(working||!connected)return;
   const input=$('#agentText'),text=input.value,id=sid,pc=scope;
   if(!text.trim())return;
   if(!id){newSession();return;}
   let receipt=receipts.get(id);
-  if(receipt?.text!==text){receipt={text,id:crypto.randomUUID(),session:id};receipts.set(id,receipt);}
+  if(receipt?.text!==text||receipt.delivery!==delivery){receipt={text,delivery,id:crypto.randomUUID(),session:id};receipts.set(id,receipt);}
   working=true;buttons();$('#agentStatus').textContent='Sending to PC…';
   try{
    await rpc('send',receipt);
    if(scope!==pc)return;
    receipts.delete(id);if(drafts.get(id)===text)drafts.delete(id);
-   if(hasPage()&&sid===id&&input.value===text){input.value='';resize();$('#agentStatus').textContent='Queued on PC';}
+   if(hasPage()&&sid===id&&input.value===text){input.value='';resize();$('#agentStatus').textContent=delivery==='steer'?'Steering current turn':'Queued on PC';}
    nextList=0;wake();poll();
   }catch(e){toast(e.message+' Your draft is kept.');}
   finally{working=false;buttons();}
  }
  function newSession(){
+  returnChat();
   const choices=[...new Set([last?.session?.directory,config.home,...list.map(s=>s.directory)].filter(Boolean))];
   openModal('New session',`<form class="agentForm" id="newAgentForm"><label>Working folder on PC<input id="agentFolder" list="agentFolders" required value="${esc(choices[0])}"></label>
    <datalist id="agentFolders">${choices.map(x=>`<option value="${esc(x)}"></option>`).join('')}</datalist>
@@ -261,30 +341,39 @@ const Agent=(()=>{
  }
 
  async function timers(){
-  openModal('Automations','<div id="agentSchedules"><i class="spinner"></i></div>');
+  if(!wide())sidebar(false);closeFloats();
+  $('.agentThread').hidden=true;
+  $('#automationPage')?.remove();
+  $('#main').insertAdjacentHTML('beforeend','<section id="automationPage"><div class="row"><button id="backToChat" aria-label="Back to conversation">‹</button><h2>Automations</h2></div><div id="agentSchedules"><i class="spinner"></i></div></section>');
+  $('#backToChat').onclick=returnChat;
   const pane=$('#agentSchedules');
   try{
    const {items}=await rpc('automations');
+   if(!pane.isConnected)return;
+   config.scheduled=items.map(a=>a.sessionID);drawList();
    pane.innerHTML=(sid?'<button class="green" id="agentSchedule">＋ Schedule a prompt</button>':'')+
-    (items.length?items.map(a=>`<section class="agentSchedule"><strong>${esc(a.name)}</strong>
-     <small>${esc(a.trigger[a.trigger.type]||a.trigger.type)} · ${esc(a.status)}${a.nextDueAt&&a.status==='active'?' · '+new Date(a.nextDueAt).toLocaleString():''}</small>
+    (items.length?items.map(a=>`<section class="agentSchedule"><div class="scheduleHeading"><strong>${esc(a.name)}</strong><span>${esc(a.status)}</span></div>
+     <small>${esc(a.trigger[a.trigger.type]||a.trigger.type)}${a.nextDueAt&&a.status==='active'?' · '+new Date(a.nextDueAt).toLocaleString():''}</small>
      ${a.prompt?`<details><summary>Prompt</summary><p>${esc(a.prompt)}</p></details>`:''}
      ${a.sessionID?`<button data-target="${esc(a.sessionID)}">Open session</button>`:''}
      ${a.status==='done'?'':`<button data-auto="${esc(a.id)}" value="${a.status==='active'?'pause':'resume'}">${a.status==='active'?'Pause':'Resume'}</button>`}</section>`).join(''):'<p>No automations yet.</p>');
-   for(const b of $$('[data-target]',pane))b.onclick=()=>{closeModal();select(b.dataset.target);};
+   for(const b of $$('[data-target]',pane))b.onclick=()=>select(b.dataset.target);
    for(const b of $$('[data-auto]',pane))b.onclick=async()=>{b.disabled=true;if(await act(b.value,{id:b.dataset.auto}))timers();else b.disabled=false;};
    if($('#agentSchedule',pane))$('#agentSchedule',pane).onclick=()=>{
-    pane.innerHTML=`<form class="agentForm"><strong>${esc($('#agentTitle').textContent)}</strong><label>Name<input required name="name"></label>
+    pane.innerHTML=`<button id="cancelSchedule">‹ All automations</button><form class="agentForm"><strong>${esc($('#agentTitle').textContent)}</strong><label>Name<input required name="name"></label>
     <label>Schedule<select name="kind"><option value="at">Once</option><option value="every">Repeat</option><option value="cron">Cron</option></select></label>
     <label>When<input required name="when" placeholder="in 30 minutes"></label><label>Message<textarea required rows="5" name="text"></textarea></label>
     <button class="green">Create automation</button><p role="alert"></p></form>`;
-    const f=$('form',pane);f.elements.kind.onchange=()=>f.elements.when.placeholder={at:'in 30 minutes',every:'2 hours',cron:'0 9 * * 1-5'}[f.elements.kind.value];
+    $('#cancelSchedule').onclick=timers;const f=$('form',pane);f.elements.kind.onchange=()=>f.elements.when.placeholder={at:'in 30 minutes',every:'2 hours',cron:'0 9 * * 1-5'}[f.elements.kind.value];
     f.onsubmit=async e=>{e.preventDefault();$('button',f).disabled=true;
      try{await rpc('schedule',{session:sid,...Object.fromEntries(new FormData(f))});timers();}
      catch(err){$('p',f).textContent=err.message;$('button',f).disabled=false;}
     };
    };
   }catch(e){pane.textContent=e.message;}
+ }
+ function returnChat(){
+  $('#automationPage')?.remove();if($('.agentThread'))$('.agentThread').hidden=false;
  }
  function options(){
   if(!last)return newSession();
@@ -295,13 +384,68 @@ const Agent=(()=>{
   $('#agentRename').onclick=async()=>{if(await act('rename',{title:$('#agentName').value}))closeModal();};
   $('#agentArchiveOne').onclick=async()=>{if(await act('archive',{archived:!s.time.archived})){closeModal();sidebar(true);refreshList();}};
  }
+ function closeFloats(){ $('#agentFloat')?.remove(); }
+ function popup(anchor,html,below=false){
+  closeFloats();const box=document.createElement('div');box.id='agentFloat';box.innerHTML=html;
+  document.body.append(box);
+  const r=anchor.getBoundingClientRect();
+  box.style.left=Math.max(8,Math.min(innerWidth-box.offsetWidth-8,below?r.right-box.offsetWidth:r.left))+'px';
+  box.style.maxHeight=Math.min(380,Math.max(110,below?innerHeight-r.bottom-16:r.top-16))+'px';
+  box.style[below?'top':'bottom']=(below?r.bottom+6:innerHeight-r.top+6)+'px';
+  return box;
+ }
+ document.addEventListener('pointerdown',e=>{if(!e.target.closest('#agentFloat,#agentMeters,#agentSubmit'))closeFloats();},true);
+ window.addEventListener('resize',closeFloats);
+ function submitChoice(){
+  if(!last?.busy)return send();
+  if($('#agentFloat'))return closeFloats();
+  const box=popup($('#agentSubmit'),'<button value="steer">Steer<small>Before the next model call</small></button><button value="queue">Queue<small>After this turn finishes</small></button>');
+  for(const b of $$('button',box))b.onclick=()=>{closeFloats();send(b.value);};
+ }
  function choose(kind){
-  const models=kind==='model',items=(models?config.models:config.agents)||[];
-  openModal(models?'Model':'Agent',`<div class="agentForm">${items.map((item,i)=>`<button data-choice="${i}">${esc(item.name||item.id)} ${models?`<small>${esc(item.providerID)} · ${short(item.limit)}</small>`:''}</button>`).join('')}</div>`);
-  for(const b of $$('[data-choice]'))b.onclick=async()=>{
+  const models=kind==='model',current=last?.session||{},target=models?current.model:current.agent;
+  const rank=x=>models?(x.id===target?.id&&x.providerID===target.providerID?0:x.providerID===config.defaultModel?.providerID&&x.id===config.defaultModel?.id?1:x.providerID===target?.providerID||x.providerID==='inkling'?2:3):(x.id===target?0:x.id.includes('inkling')?1:2);
+  const items=[...(models?config.models:config.agents)||[]].sort((a,b)=>rank(a)-rank(b)||String(a.providerID||'').localeCompare(b.providerID||'')||a.id.localeCompare(b.id));
+  const box=popup($(models?'#agentModel':'#agentMode'),(items.length>6?'<input type="search" aria-label="Filter choices" placeholder="Filter models">':'')+items.map((x,i)=>`<button data-choice="${i}" aria-pressed="${rank(x)===0}">${rank(x)===0?'✓ ':''}${esc(x.name||x.id)}${models?`<small>${esc(x.providerID)} · ${short(x.limit)} context</small>`:''}</button>`).join(''));
+  const buttons=$$('button',box);
+  if($('input',box))$('input',box).oninput=e=>buttons.forEach(b=>b.hidden=!b.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
+  for(const b of buttons)b.onclick=async()=>{
    const item=items[b.dataset.choice];
-   if(await act(kind,models?{providerID:item.providerID,id:item.id}:{agent:item.id}))closeModal();
+   if(await act(kind,models?{providerID:item.providerID,id:item.id}:{agent:item.id}))box.remove();
   };
+ }
+ function setupMeter(){
+  if(!$('#rateButton')){
+   $('#agentRate').outerHTML='<button id="rateButton"><span id="phaseLabel"></span><span id="agentRate"></span><span id="turnRate"></span><span id="meterDuration"></span></button>';
+  }
+  $('#agentContext').onclick=$('#rateButton').onclick=()=>{
+   if($('#meterDetail'))return closeFloats();
+   popup($('#agentContext'),'<div id="meterDetail"></div>',true);meters();
+  };
+ }
+ function tickClock(){
+  if(!hasPage()||!last)return;
+  const s=last.stats;
+  const ms=(s.live?(s.now||last.received)+Date.now()-last.received:s.ended)-s.started;
+  const secs=Math.max(0,Math.floor(ms/1000));
+  const clockText=s.started&&Number.isFinite(secs)?Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0'):'';
+  for(const n of $$('#meterDuration,.turnClock'))n.textContent=clockText;
+ }
+ function updateMeter(s,j,summary){
+  if(!$('#phaseLabel'))return;
+  const phase=j?.status==='pending'?'Queued':j?.status==='cancelling'?'Stopping':s.phase||j?.stage||(s.live?'Working':'Idle');
+  const turn=(s.turnRate||0).toFixed(1)+' tok/s';
+  $('#phaseLabel').textContent=phase;$('#turnRate').textContent='Turn '+turn;
+  const status=$('#agentStatus'),active=s.live&&j?.status!=='pending';
+  if(active){
+   if(!$('.agentWorking',status))status.innerHTML='<b class="agentWorking">Agent working</b><span class="turnClock"></span><span class="phaseDetail"></span>';
+   $('.phaseDetail',status).textContent=phase;
+  }
+  if($('#meterDetail')){
+   const rows=[['Status',phase],['Context',summary],['10 seconds',s.live?$('#agentRate').textContent:'—'],['Turn average',turn],['First token',s.ttft!=null?(s.ttft/1000).toFixed(2)+'s':'—'],['Output tokens',s.output??0],['Model steps',s.steps??0],['Cost','$'+(s.cost||0).toFixed(4)]];
+   $('#meterDetail').innerHTML=rows.map(([k,v])=>`<div>${k}<b>${esc(v)}</b></div>`).join('')+'<div>Elapsed<b class="turnClock"></b></div>'+(s.partial?'<small>Based on recent steps</small>':'');
+  }
+  tickClock();
  }
  function render(){
   const pc=hostID();
@@ -319,6 +463,7 @@ const Agent=(()=>{
      <div class="agentControls"><button id="agentMode">Agent</button><button id="agentModel">Default model</button>
       <button id="agentStop" aria-label="Stop Agent" hidden>■</button><button class="green" id="agentSubmit" aria-label="Send message">↑</button></div></div>
     </div></div>`;
+  $('#agentStream').onclick=e=>{const t=e.target.closest('.agentTool summary');if(t)t.parentNode.dataset.manual='1';};
   $('#agentStart').onclick=$('#agentNew').onclick=newSession;
   $('#agentShade').onclick=$('#agentDismiss').onclick=()=>sidebar(false);
   $('#agentBridge').onclick=()=>drawer(true);
@@ -326,9 +471,14 @@ const Agent=(()=>{
    if(dual()){$('#queueList')?.scrollIntoView({block:'nearest'});poll();return;}
    sidebar(true);drawer(true);
   };
-  $('#agentContext').onclick=()=>toast($('#agentContext').title);
+  setupMeter();
+  clearInterval(clock);clock=setInterval(tickClock,1000);
   $('#agentList').onclick=e=>{
    const target=e.target.closest('button');
+   if(target?.dataset.box){
+    const id=target.dataset.box;target.disabled=true;
+    act('archive',{session:id,archived:!archived}).then(ok=>{if(ok)refreshList();else target.disabled=false;});return;
+   }
    if(target?.dataset.agentSession)select(target.dataset.agentSession);
    else if(target?.id==='agentMore')refreshList(true);
   };
@@ -347,9 +497,9 @@ const Agent=(()=>{
    catch(err){toast(err.message);}finally{b.disabled=false;}
   };
   const entry=$('#agentText');entry.value=drafts.get(sid)||'';
-  entry.oninput=()=>{drafts.set(sid,entry.value);resize();};
-  entry.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!e.shiftKey&&(window.Desktop||e.ctrlKey||e.metaKey)){e.preventDefault();send();}};
-  $('#agentSubmit').onclick=send;$('#agentStop').onclick=e=>cancel(e.currentTarget.dataset.job);
+  entry.oninput=()=>{closeFloats();drafts.set(sid,entry.value);resize();};
+  entry.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!e.shiftKey&&(window.Desktop||e.ctrlKey||e.metaKey)){e.preventDefault();submitChoice();}};
+  $('#agentSubmit').onclick=submitChoice;$('#agentStop').onclick=e=>cancel(e.currentTarget.dataset.job);
   drawList();resize();meters();revision='';known={};nextList=0;
   if(wide())sidebar(true);
   connection(connected);
@@ -362,6 +512,8 @@ const Agent=(()=>{
  window.addEventListener('resize',()=>{if(hasPage())sidebar(opened());});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&hasPage()){nextList=0;wake();}});
  document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&$('#agentFloat')){closeFloats();return;}
+  if(e.key==='Escape'&&$('#automationPage')){returnChat();return;}
   if(e.key==='Escape'&&hasPage()&&!$('#modal').open&&!$('#drawer').classList.contains('open')&&opened())sidebar(false);
  });
  return {render,leave,connection,openJob,sidebar,layer,dual,isOpen:opened};

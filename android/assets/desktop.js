@@ -47,6 +47,14 @@ async function initDesktop(){
  left.innerHTML='<div class="desktopServer"><div class="desktopServerHead"><button id="desktopPower" aria-label="Toggle server power"></button><div><strong id="desktopServerState">Checking server…</strong><small id="desktopPhones"></small></div></div><button id="desktopCivitai" type="button" title="Manage Civitai API key"><i aria-hidden="true"></i><span>Civitai not connected</span></button><label for="desktopAddress">PC address · enter on your phone</label><div class="row"><select id="desktopAddress"></select><button id="desktopCopy" title="Copy address">Copy</button><button id="desktopEdit" title="Edit remote address">✎</button></div><div class="row spread desktopPairRow"><label>Pairing code</label><strong id="desktopCode">—</strong><button id="desktopNewCode">New code</button></div><small id="desktopPairHint"></small><div id="desktopError" role="alert" hidden></div></div>'+machinePulse('LOCAL')+bridgeActivityMarkup();
  const chatControls=document.createElement('div');chatControls.className='desktopChatControls';chatControls.innerHTML='<label for="desktopChatModel">Local chat model</label><select id="desktopChatModel" aria-label="Local chat model"></select><small id="desktopChatHint">Checking installed models…</small>';
  $('.desktopServer').append(chatControls);
+ const setup=document.createElement('button');setup.id='desktopSetup';setup.title='Connection settings';
+ const foldSetup=folded=>{
+  $('.desktopServer').classList.toggle('setupFolded',folded);
+  setup.setAttribute('aria-expanded',String(!folded));setup.setAttribute('aria-label',folded?'Show connection settings':'Hide connection settings');
+  setup.textContent=folded?'⌄':'⌃';
+ };
+ $('.desktopServerHead').append(setup);foldSetup(localStorage.getItem('setupFolded')==='1');
+ setup.onclick=()=>{const folded=setup.getAttribute('aria-expanded')==='true';foldSetup(folded);localStorage.setItem('setupFolded',folded?'1':'0');};
  let chatLoading=false,chatModelChanged=false;
  const refreshChatModels=async()=>{
   if(chatLoading||document.hidden)return;chatLoading=true;

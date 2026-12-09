@@ -90,7 +90,7 @@ body[data-page=agent] #main{width:100%;padding:0;margin:0 auto;max-width:920px;f
 .agentSchedule small,.agentSchedule details{display:block;margin:7px 0}
 .agentSchedule summary{cursor:pointer}
 .agentSchedule button{margin-right:5px}
-.agentThumb{font-size:22px;color:var(--mint)}
+
 @media(hover:hover){
  #agentDrawer button:hover,.agentThread button:not(.green):hover,#agentMeters #agentQueue:hover{background:#1d2b30}
 }
@@ -118,3 +118,82 @@ body[data-page=agent] #main{width:100%;padding:0;margin:0 auto;max-width:920px;f
 }
 
 #agentStream,#agentList,#agentPending,#agentQuestions,.agentTool pre{touch-action:pan-y pinch-zoom}
+/* Agent workspace */
+body.sessionsShown[data-page=agent] #workspace #hamburger,.agentThread[hidden]{display:none!important}
+.sessionRow{display:flex;align-items:center;gap:2px}
+#agentList .sessionRow button{min-height:38px;padding:5px 8px;min-width:0;font-size:13px}
+#agentList .sessionRow .boxSession{flex:none;width:34px;color:var(--muted)}
+.boxSession svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
+.scheduleClock{width:14px;height:14px;border:1.5px solid currentColor;color:var(--mint);border-radius:50%;position:relative;flex:none}
+.scheduleClock:after{content:"";position:absolute;left:5px;top:2px;width:3px;height:4px;border:solid currentColor;border-width:0 0 1.5px 1.5px}
+#automationPage{width:100%;padding:clamp(14px,3vw,32px);overflow:auto}
+#automationPage h2{font-size:22px;margin:0}
+#backToChat{font-size:26px;line-height:1;padding:4px 12px}
+#agentSchedules{max-width:none;gap:12px}
+#agentSchedule{align-self:flex-start;font-size:14px}
+.agentSchedule{padding:18px;border:1px solid #253338;background:#0c1114;border-radius:15px}
+.scheduleHeading{display:flex;align-items:center;justify-content:space-between;gap:12px;overflow-wrap:anywhere}
+.scheduleHeading span{border-radius:20px;background:#163028;color:var(--mint);font-size:12px;padding:4px 10px}
+.agentSchedule details{margin:14px 0;font-size:14px}
+.agentSchedule button{font-size:13px;background:#121f21}
+#agentFloat{position:fixed;z-index:105;width:min(310px,94vw);overflow:auto;overscroll-behavior:contain;background:#11191d;border:1px solid #324047;border-radius:14px;box-shadow:0 10px 36px #000a;padding:6px;font-size:13px}
+#agentFloat button{width:100%;text-align:left;border:0;background:none;min-height:34px;font-size:13px;padding:7px 10px;border-radius:8px;overflow-wrap:anywhere}
+#agentFloat button:hover,#agentFloat button[aria-pressed=true]{background:#1d332e;color:var(--mint)}
+#agentFloat small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+#agentFloat input{position:sticky;top:0;padding:8px;font-size:14px}
+#meterDetail{padding:6px}
+#meterDetail div{display:flex;justify-content:space-between;gap:12px;line-height:1.85;color:var(--muted)}
+#meterDetail b{color:var(--text);text-align:right}
+body[data-page=agent] #workspace>header{container-type:inline-size}
+#agentMeters #rateButton{display:flex;gap:10px;align-items:center;padding:2px;font-size:12px;color:var(--muted)}
+#agentRate{color:var(--text);font-weight:600}
+#phaseLabel,#turnRate,#meterDuration{display:none}
+@container (min-width:420px){#phaseLabel{display:block;max-width:112px;overflow:hidden;text-overflow:ellipsis;color:var(--mint)}}
+@container (min-width:555px){#turnRate{display:block}}
+@container (min-width:620px){#meterDuration{display:block}}
+#agentStatus{padding-left:8px;line-height:22px;font-variant-numeric:tabular-nums}
+.agentWorking{color:transparent;background:linear-gradient(105deg,#7bdab6 32%,#fff 50%,#7bdab6 68%);background-size:260% 100%;background-clip:text;animation:shine 2.3s infinite;font-size:14px}
+.agentWorking:after{content:"...";display:inline-block;width:16px;color:var(--mint);animation:dots 1.4s steps(4) infinite}
+.phaseDetail{margin-left:12px}
+@keyframes shine{from{background-position:100%}to{background-position:0%}}
+@keyframes dots{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+.agentProse{white-space:normal;line-height:1.55}
+.agentProse :is(h1,h2,h3,h4){font-size:1.08em;margin:16px 0 6px;line-height:1.3}
+.agentProse h1{font-size:1.25em}
+.agentProse :is(p,ul,ol,pre){margin:8px 0}
+.agentProse :is(ul,ol){padding-left:1.45em}
+.agentProse li+li{margin-top:4px}
+.agentProse blockquote{border-left:3px solid var(--mint);margin:10px 0;padding-left:12px;color:#b6c8c5}
+.agentProse table{display:block;overflow:auto;border-collapse:collapse;font-size:14px}
+.agentProse :is(td,th){padding:6px 10px;border:1px solid #344348;text-align:left}
+.agentProse th{background:#172224}
+.agentProse pre{white-space:pre;overflow:auto;border:1px solid #233037;padding:14px}
+.agentProse pre code{padding:0}
+.agentProse>:first-child{margin-top:0}.agentProse>:last-child{margin-bottom:0}
+.agentMessage:has(>.agentTool:only-child),.toolRun{margin:4px 0}
+.agentTool{margin:4px 0;border-color:#1b292e;background:#0b1114}
+.agentTool summary,.toolRun>summary{display:flex;align-items:center;gap:8px;min-height:31px;padding:4px 10px;font-size:13px;line-height:1.25;color:#bfd0d5;cursor:pointer}
+.agentTool summary:before,.toolRun>summary:before{content:"";width:6px;height:6px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:3px}
+.agentTool[open]>summary:before,.toolRun[open]>summary:before{transform:rotate(135deg)}
+.agentTool summary small{margin-left:auto;color:var(--muted);font-size:11px}
+.agentTool pre{padding:10px 14px;line-height:1.45;max-height:min(30vh,280px);font-size:12px}
+.toolRun{border-left:2px solid #273338;padding-left:6px}
+.stepIn{animation:stepUp .19s ease-out}
+.stepDone,.settle{animation:finishGlow .3s ease-out}
+.settle pre{animation:stowStep .3s forwards}
+@keyframes stepUp{from{opacity:0;transform:translateY(7px)}}
+@keyframes finishGlow{from{background:#1b342d}}
+@keyframes stowStep{to{max-height:0;padding-block:0;opacity:0}}
+@media(prefers-reduced-motion:reduce){
+ .stepIn{animation:stepFade .16s ease-out}
+ .settle pre{animation:none}
+ .agentWorking{animation-duration:4s}
+}
+@keyframes stepFade{from{opacity:.65}}
+.desktop #desktopSetup{min-height:32px;padding:3px 10px;margin-left:auto}
+.desktop .desktopServer.setupFolded>:not(.desktopServerHead,#desktopError){display:none!important}
+#bridgeCommands button[data-action=stop]{flex:1.35;white-space:nowrap}
+.desktop #bridgeCommands button[data-action=stop]{flex:1.35}
+.desktop #modal:has(.agentForm,#newName,#savedPromptList,#backupStatus),.desktop #modal.compactDialog{width:min(530px,94vw);height:auto;max-height:82dvh}
+.desktop #modal:has(.agentForm,#newName,#savedPromptList,#backupStatus) #modalBody,.desktop #modal.compactDialog #modalBody{height:auto;max-height:calc(82dvh - 66px)}
+span.jobThumb{font-size:18px;color:var(--muted);line-height:1}

@@ -98,6 +98,11 @@ class Service:
         self.rates = {}
         self.started = 0
         self.parents = {}
+        self.timings = {}
+        self.live_inputs = {}
+        self.turn_starts = {}
+        self.schedules = None
+        self.schedule_until = 0
 
     def endpoint(self):
         try:
@@ -187,16 +192,40 @@ class Service:
                         kind = event.get('type', '')
                         if not sid:
                             continue
+                        self.track_tool(sid,kind,data)
                         if kind == 'session.execution.started':
                             self.rates.pop(sid, None)
+                            self.turn_starts.pop(sid, None)
+                            if len(self.turn_starts)>=128:
+                                self.turn_starts.pop(next(iter(self.turn_starts)))
+                            self.turn_starts[sid] = int(time.time()*1000)
+                            self.timings.pop(sid, None)
                         if kind in ('session.text.delta', 'session.reasoning.delta', 'session.tool.input.delta', 'session.compaction.delta'):
                             if len(self.rates) > 128:
                                 self.rates.pop(next(iter(self.rates)))
                             samples = self.rates.setdefault(sid, collections.deque(maxlen=4096))
                             samples.append((time.monotonic(), len(data.get('delta', ''))))
+                            if len(self.timings)>128:
+                                self.timings.pop(next(iter(self.timings)))
+                            self.timings[sid] = (time.monotonic(), kind)
             except (*WAIT, ValueError, KeyError, AttributeError):
                 pass
             await asyncio.sleep(5)
+
+    def track_tool(self, sid, kind, data):
+        # Only active tool arguments, never hidden reasoning or a disk trace.
+        if kind.startswith('session.execution.'):
+            self.live_inputs.pop(sid, None)
+        elif kind=='session.tool.input.started':
+            if len(self.live_inputs)>=32:
+                self.live_inputs.pop(next(iter(self.live_inputs)))
+            self.live_inputs[sid] = dict(mid=data['assistantMessageID'], id=data['id'],
+                                         name=data['name'], text='')
+        elif (tool := self.live_inputs.get(sid)) and tool['id']==data.get('id'):
+            if kind=='session.tool.input.delta':
+                tool['text'] = (tool['text']+data['delta'])[-12000:]
+            elif kind in ('session.tool.called','session.tool.success','session.tool.failed'):
+                self.live_inputs.pop(sid, None)
 
     def speed(self, sid):
         now = time.monotonic()
@@ -220,6 +249,16 @@ class Service:
         return dict(models=list(self.models.values()), agents=self.agents, gated=GATE in self.plugins,
                     meter='@gkoogz/improved-meter' in self.plugins, queue='opencode-inkling-queue' in self.plugins)
 
+    async def schedules_for_list(self):
+        if time.monotonic() >= self.schedule_until:
+            self.schedule_until = time.monotonic()+30
+            try:
+                items = await self.call('experimental/automation')
+                self.schedules = [a['sessionID'] for a in items if a.get('sessionID')]
+            except (*WAIT, ValueError):
+                pass
+        return self.schedules or []
+
     async def sessions(self, body):
         active = await self.connect()
         query = dict(limit=50, parentID='null', archived='true' if body.get('archived') else 'false')
@@ -227,8 +266,9 @@ class Service:
             query['search'] = str(body['search'])[:180]
         if body.get('cursor'):
             query = dict(cursor=str(body['cursor'])[:8192], limit=50)
-        listing, catalog = await asyncio.gather(self.call('session?'+urlencode(query), page=True), self.catalogue())
-        return dict(sessions=[session_info(s) for s in listing['data']], active=list(active),
+        listing, catalog, scheduled = await asyncio.gather(self.call('session?'+urlencode(query), page=True),
+                                                           self.catalogue(), self.schedules_for_list())
+        return dict(sessions=[session_info(s) for s in listing['data']], active=list(active), scheduled=scheduled, defaultModel=self.default,
                     cursor=listing.get('cursor', {}).get('next') if len(listing['data'])==50 else None,
                     home=str(Path.home()), **catalog)
 
@@ -253,8 +293,46 @@ class Service:
             s['model'] = model
         limit = self.models.get((model.get('providerID'), model.get('id')), {}).get('limit', 0)
         stats = usage(rows, limit)
+        turn = []
+        for message in rows:
+            turn.append(message)
+            if message['type']=='user':
+                break
+        times = [m['time'] for m in reversed(turn) if m['type']=='assistant']
+        start = turn[-1]['time']['created'] if turn else None
+        end = (rows[0]['time'].get('completed') or rows[0]['time']['created']) if rows else None
+        first = next((t.get('firstToken') for t in times if t.get('firstToken')), None)
+        stats.update(turnRate=stats['rate'], started=start, ended=end, now=int(time.time()*1000),
+                     ttft=max(0,first-times[0]['created']) if first and times else None,
+                     cost=sum(m.get('cost') or 0 for m in turn),
+                     output=sum((m.get('tokens') or {}).get('output',0) for m in turn),
+                     steps=len(times), partial=bool(turn and turn[-1]['type']!='user'))
         if sid in active:
-            stats.update(rate=self.speed(sid), live=True)
+            # The user message eventually falls off the 32-message page.
+            if start and not stats['partial'] and sid not in self.turn_starts:
+                if len(self.turn_starts)>=128:
+                    self.turn_starts.pop(next(iter(self.turn_starts)))
+                self.turn_starts[sid] = start
+            stats['started'] = self.turn_starts.get(sid, start)
+            if live := self.live_inputs.get(sid):
+                for m in public['messages']:
+                    if m['id']==live['mid']:
+                        parts=m['parts']
+                        if parts and parts[-1].get('name')==live['name'] and parts[-1].get('status')=='pending':
+                            parts.pop()
+                        parts.append(dict(type='tool',name=live['name'],input=live['text'],output='',status='writing'))
+                        break
+            event, kind = self.timings.get(sid, (0,''))
+            tool = next((p['name'] for m in turn for p in m.get('content',[])
+                         if p['type']=='tool' and p.get('state',{}).get('status') in ('pending','running')), None)
+            phase = ('Awaiting approval' if permissions else 'Awaiting answer' if forms else
+                     'Running '+tool if tool else 'Compacting' if rows and rows[0]['type']=='compaction' else
+                     'Writing '+live['name'] if live else
+                     'Waiting for model' if time.monotonic()-event>3 else
+                     'Thinking' if 'reasoning' in kind else 'Generating')
+            stats.update(rate=self.speed(sid), live=True, phase=phase)
+        else:
+            self.live_inputs.pop(sid, None)
         public.update(session=session_info(s), busy=sid in active, stats=stats,
                       inbox=[dict(id=i['id'], text=i.get('payload', {}).get('text', '')) for i in inbox if i['type']=='user'],
                       permissions=[pick(p, 'id', 'action', 'resources', 'message') for p in permissions],
@@ -276,6 +354,7 @@ class Service:
         automation = 'experimental/automation'
         if action == 'automations':
             items = await self.call(automation)
+            self.schedules = [a['sessionID'] for a in items if a.get('sessionID')]
             return dict(items=[dict(**pick(a, 'id', 'sessionID', 'name', 'status', 'nextDueAt', 'trigger', 'runCount'),
                                     prompt=a['action'].get('prompt', '')) for a in items])
         if action in ('pause', 'resume'):
@@ -286,6 +365,7 @@ class Service:
         if action == 'view':
             return await self.view(sid, body)
         if action == 'schedule':
+            self.schedule_until = 0
             kind = body['kind']
             if kind not in ('cron', 'at', 'every'):
                 raise ValueError('Invalid schedule.')
@@ -564,6 +644,7 @@ class AgentQueue:
                 if self.status(job) == 'submitting':
                     self.set(job, status='running', current_node='Agent working')
             quiet = None
+            failures = 0
             while True:
                 status = self.status(job)
                 if status in ('cancelled', 'complete', 'error'):
@@ -574,10 +655,24 @@ class AgentQueue:
                         return
                 if self.choose(dict(row, status=status))['id'] != job:
                     return
-                busy = await self.service.running(root)
-                if not busy and s.get('message'):
-                    inbox = await self.service.call('session/'+sid+'/inbox')
-                    busy = any(item['id'] == s['message'] for item in inbox)
+                try:
+                    busy = await self.service.running(root)
+                    if not busy and s.get('message'):
+                        inbox = await self.service.call('session/'+sid+'/inbox')
+                        busy = any(item['id'] == s['message'] for item in inbox)
+                except WAIT:
+                    # A busy service may miss a poll. Keep the GPU grant and
+                    # require fresh idle observations before releasing it.
+                    quiet = None
+                    failures += 1
+                    if failures >= 3:
+                        raise
+                    await asyncio.sleep(.5*failures)
+                    continue
+                failures = 0
+                if status=='running' and row['current_node']!='Agent working':
+                    self.set(job, current_node='Agent working')
+                    row = dict(row,current_node='Agent working')
                 if busy:
                     quiet = None
                 elif quiet is None:
@@ -603,6 +698,16 @@ class AgentQueue:
         if device == 'legacy':
             raise PermissionError()
         if action == 'send':
+            if body.get('delivery')=='steer':
+                sid = ident(body['session'],'ses')
+                text = body.get('text')
+                if not isinstance(text,str) or not text.strip() or len(text)>120000:
+                    raise ValueError('Enter a steering message of up to 120,000 characters.')
+                if sid not in await self.service.call('session/active'):
+                    raise ValueError('This turn has ended. Send your message as a new turn.')
+                msg = 'msg_'+uuid.UUID(body['id']).hex
+                await self.service.call('session/'+sid+'/prompt',dict(id=msg,text=text,delivery='steer'))
+                return dict(id=msg,status='steered')
             return await self.submit(body, device)
         if action == 'open':
             job = str(uuid.UUID(body['id']))
@@ -622,7 +727,10 @@ class AgentQueue:
                 result['jobs'].append(item)
             result['queueCount'] = self.db.execute(f'SELECT count(*) FROM jobs WHERE {LIVE_JOBS}').fetchone()[0]
             if action=='view' and not body.get('cursor'):
+                now = result['stats'].pop('now', None)
                 revision = digest(json.dumps(result, ensure_ascii=False))
+                if now:
+                    result['stats']['now'] = now
                 if body.get('revision') == revision:
                     return dict(unchanged=True)
                 result['revision'] = revision

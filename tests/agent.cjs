@@ -5,14 +5,15 @@ const assert=require('node:assert/strict'),path=require('node:path');
  try{
   for(const desktop of [false,true]){
    const p=await browser.newPage({viewport:desktop?{width:1350,height:810}:{width:390,height:844},hasTouch:!desktop});
+   if(desktop)await p.emulateMedia({reducedMotion:'reduce'});
    const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4500);
    await p.route('https://bridge.test/**',r=>r.fulfill({path:path.join(__dirname,'../android/assets',new URL(r.request().url()).pathname.slice(1)||'index.html')}));
    await p.addInitScript(d=>{
-    const config={paired:false,device:'pc',version:'0.1.0-beta.148'};
+    const config={paired:false,device:'pc',version:'0.1.0-beta.149'};
     if(!d){window.Native={configuration:()=>JSON.stringify(config),notificationRoute:()=>''};return;}
     window.Desktop=true;window.desktopConfiguration=config;
     const callbacks=[];window.chrome??={};window.chrome.webview={addEventListener:(n,cb)=>callbacks.push(cb),postMessage:m=>{
-     const value=m.op==='status'?{online:false,phones:0,addresses:[]}:m.op==='local'?[]:{};
+     const value=m.op==='status'?{online:!!window.turns,phones:0,addresses:[]}:m.op==='local'?[]:{};
      setTimeout(()=>callbacks.forEach(cb=>cb({data:{id:m.id,ok:true,value}})),2);
     }};
    },desktop);
@@ -21,7 +22,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
     heartbeat=poll=syncSettings=syncNotes=()=>{};connected=true;
     window.turns=[];window.cancelled=[];
     const current={id:'ses_first',title:'Review the layout',agent:'build',model:{id:'tuned',providerID:'inkling'},directory:'D:\\Design',time:{updated:Date.now()}};
-    window.fixture={sessions:[current,{...current,id:'ses_other',title:'Plan a release'}],active:[],agents:[{id:'build'}],models:[{id:'tuned',providerID:'inkling',name:'Inkling 2 Mini',limit:196608}],home:'D:\\Design',gated:true,queue:true,jobs:[],queueCount:1};
+    window.fixture={scheduled:['ses_first'],sessions:[current,{...current,id:'ses_other',title:'Plan a release'}],active:[],agents:[{id:'build'}],models:[{id:'tuned',providerID:'inkling',name:'Inkling 2 Mini',limit:196608}],home:'D:\\Design',gated:true,queue:true,jobs:[],queueCount:1};
     api=async(route,b)=>{
      if(route==='agent/sessions')return fixture;
      if(route==='agent/automations')return {items:[{id:'timer',name:'Daily checks',status:'active',trigger:{type:'every',every:'1 day'}}]};
@@ -37,6 +38,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    assert.equal(await p.locator('#drawer nav button').first().getAttribute('data-nav'),'agent');
    await p.click('[data-nav=agent]');await p.waitForSelector('[data-agent-session=ses_first]');
    assert(await p.locator('#drawer').evaluate(d=>!d.classList.contains('open')));
+   assert(await p.locator('[data-agent-session=ses_first] .scheduleClock').isVisible());
    await p.click('[data-agent-session=ses_first]');await p.waitForSelector('.agentTool');
    assert.equal(await p.locator('#agentContext span').innerText(),'100k');
    assert.equal(await p.locator('#agentRate').innerText(),'31.2 tok/s');
@@ -48,6 +50,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
      const el=document.getElementById(id),r=el.getBoundingClientRect();return [r.left,r.right,el.inert];
     }));
     assert.deepEqual(await columns(),[[0,330,false],[330,660,false],[660,1350,false]]);
+    await p.click('#desktopSetup');assert(!await p.locator('#desktopAddress').isVisible());assert(await p.locator('#desktopPower').isVisible());await p.click('#desktopSetup');
     await p.click('#agentDismiss');assert.equal((await columns())[2][0],330);
     await p.click('#hamburger');
     await p.setViewportSize({width:1024,height:810});await p.waitForTimeout(320);
@@ -69,12 +72,37 @@ const assert=require('node:assert/strict'),path=require('node:path');
     await swipe(-205,270);assert(await p.evaluate(()=>!Agent.isOpen()));
     await p.click('#hamburger');
    }
-   await p.click('#agentTimers');await p.waitForSelector('[data-auto]');await p.click('#modalClose');
+   await p.click('#agentTimers');await p.waitForSelector('[data-auto]');assert(!await p.locator('#modal').isVisible());await p.click('#backToChat');if(!desktop)await p.click('#hamburger');
    await p.click('#agentNew');await p.click('#newAgentForm button');
    await p.waitForFunction(()=>document.querySelector('#agentTitle').textContent==='New session');
    await p.fill('#agentText','Make a neutral test');await p.click('#agentSubmit');await p.waitForSelector('[data-drop]');
    assert.equal(await p.evaluate(()=>turns.length),1);await p.click('[data-drop]');
    assert(await p.evaluate(()=>cancelled[0]===turns[0].id));
+   await p.click('#agentModel');await p.waitForSelector('#agentFloat [data-choice]');await p.keyboard.press('Escape');
+   await p.evaluate(()=>{
+    const base=api;
+    api=async(route,b)=>{
+     const v=await base(route,b);
+     if(route==='agent/view'){
+      v.busy=true;v.stats={...v.stats,live:true,phase:'Running shell',turnRate:21,started:Date.now()-12000,now:Date.now()};
+      v.jobs=[{session:b.session,id:'a',mine:true,status:'running',stage:'Agent working'}];
+      v.messages=[{id:'msg_3',type:'assistant',parts:[{type:'text',text:'## Progress\n\n- abc\n- def\n\n~~~js\nlet x=1\n~~~'},...Array.from({length:4},(_,i)=>({type:'tool',name:'shell',input:'step '+i,output:'done',status:'completed'}))]}];
+     }
+     return v;
+    };
+    Agent.connection(true);
+   });
+   await p.waitForSelector('#agentStop');await p.waitForTimeout(650);
+   assert.equal(await p.locator('.toolRun > summary').first().textContent(),'shell × 3');
+   assert.equal(await p.locator('.agentTool[open]').count(),1);
+   assert.equal(await p.locator('.agentWorking').evaluate(el=>getComputedStyle(el).animationName),'shine');
+   for(const sel of ['h2','ul li','pre code'])assert(await p.locator('#agentStream '+sel).count());
+   await p.click('#agentRate');await p.waitForSelector('#meterDetail');await p.keyboard.press('Escape');
+   for(const delivery of ['steer','queue']){
+    await p.fill('#agentText','Test '+delivery);await p.click('#agentSubmit');
+    await p.click('#agentFloat button[value='+delivery+']');
+    await p.waitForFunction(d=>turns.at(-1).delivery===d,delivery);
+   }
    await p.click('#agentQueue');await p.click('[data-nav=image]');await p.waitForSelector('#noteColumn',{state:'attached'});
    assert(await p.evaluate(()=>!Agent.isOpen()&&!$('#workspace').inert));
    assert.deepEqual(errors,[]);await p.close();console.log(desktop?'Desktop Agent passed':'Touch Agent passed');

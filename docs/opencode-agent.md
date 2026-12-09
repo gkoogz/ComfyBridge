@@ -2,6 +2,14 @@
 
 Agent is a second client for the Windows OpenCode service. The desktop app, native OpenCode mobile client and ComfyBridge share the PC's sessions and scheduled prompts. The phone needs a connection to its paired PC. The PC continues accepted work after a phone disconnects.
 
+## Working in Agent
+
+Open **Automations** to fill the main pane with schedules. A clock marks linked sessions. The archive button beside a session moves it out of the main list. Use the same control in Archive to restore it.
+
+While a turn is running, Stop takes the place of Send. Type a message and select **Steer** to deliver it before the next model call in the active session, or **Queue** to add a separate turn to PC Queue. Steering requires the session to still be running. A queued turn waits its turn alongside image and video jobs.
+
+The latest tool opens automatically. Expand grouped steps to review previous calls. Tap the meter for timing, context and token details. Very long turns may show statistics for recent steps only. Markdown is rendered locally with raw HTML and remote images disabled.
+
 ## Link a PC once
 
 **Only link a PC when you trust every paired device with OpenCode access.** A paired device can read sessions and tool output, submit prompts, respond to permission requests and schedule work with the Windows user's OpenCode permissions. Review the tools and permissions configured in OpenCode first.

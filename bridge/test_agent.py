@@ -156,6 +156,38 @@ class TestQueue(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reset['reset'])
         self.assertEqual(reset['messages'],transcript)
 
+    async def test_steer_and_queue_are_distinct(self):
+        body = dict(self.body, delivery='steer')
+        with self.assertRaises(ValueError):
+            await self.queue.api('send',body,'phone')
+        self.active[self.sid]={}
+        await self.queue.api('send',body,'phone')
+        self.assertEqual(next(iter(self.deliveries.values()))['delivery'],'steer')
+        self.assertFalse(self.queue.live())
+        await self.queue.api('send',dict(self.body, id=str(uuid.uuid4()),delivery='queue'),'phone')
+        self.assertEqual(len(self.queue.live()),1)
+        self.assertEqual(len(self.deliveries),1)
+
+    async def test_missed_status_does_not_release_grant(self):
+        job=await self.queue.submit(self.body,'phone')
+        self.queue.set(job['id'],status='running',current_node='Reconnecting to OpenCode')
+        self.service.running=AsyncMock(side_effect=[ConnectionError(),True,False,False,False,False,False])
+        task=asyncio.create_task(self.queue.run(self.queue.live()[0],AsyncMock()))
+        await asyncio.sleep(.1)
+        self.assertEqual(self.queue.grant,job['id'])
+        await asyncio.sleep(.6)
+        self.assertEqual(self.queue.live()[0]['current_node'],'Agent working')
+        await asyncio.wait_for(task,5)
+        self.assertEqual(self.queue.status(job['id']),'complete')
+
+    def test_live_tool_input_is_scoped(self):
+        d=dict(id='a',assistantMessageID='m',name='write',delta='test')
+        for kind in ['input.started','input.delta']:
+            self.service.track_tool(self.sid,'session.tool.'+kind,d)
+        self.assertEqual(self.service.live_inputs[self.sid]['text'],'test')
+        self.service.track_tool(self.sid,'session.tool.called',d)
+        self.assertFalse(self.service.live_inputs)
+
     def test_security_and_usage(self):
         self.service.path.write_text(json.dumps(dict(url='http://outside.test:1234',password='fake')))
         with self.assertRaises(ConnectionError):
