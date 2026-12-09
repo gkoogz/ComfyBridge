@@ -170,14 +170,21 @@ body[data-page=agent] #workspace>header{container-type:inline-size}
 .agentProse pre{white-space:pre;overflow:auto;border:1px solid #233037;padding:14px}
 .agentProse pre code{padding:0}
 .agentProse>:first-child{margin-top:0}.agentProse>:last-child{margin-bottom:0}
-.agentMessage:has(>.agentTool:only-child),.toolRun{margin:4px 0}
-.agentTool{margin:4px 0;border-color:#1b292e;background:#0b1114}
-.agentTool summary,.toolRun>summary{display:flex;align-items:center;gap:8px;min-height:31px;padding:4px 10px;font-size:13px;line-height:1.25;color:#bfd0d5;cursor:pointer}
-.agentTool summary:before,.toolRun>summary:before{content:"";width:6px;height:6px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:3px}
-.agentTool[open]>summary:before,.toolRun[open]>summary:before{transform:rotate(135deg)}
-.agentTool summary small{margin-left:auto;color:var(--muted);font-size:11px}
-.agentTool pre{padding:10px 14px;line-height:1.45;max-height:min(30vh,280px);font-size:12px}
-.toolRun{border-left:2px solid #273338;padding-left:6px}
+.fromAgent{display:flex;flex-direction:column;gap:7px;margin:7px 0;white-space:normal}
+.fromAgent[hidden]{display:none}
+.fromAgent:has(>.agentTool:first-child,>.toolRun:first-child):not(:has(.agentProse)){margin:5px 0}
+.agentTool,.toolRun{margin:0;border:1px solid #243137;background:#0b1114;border-radius:9px;overflow:hidden}
+#agentStream details>summary{display:flex;align-items:center;gap:9px;box-sizing:border-box;min-height:32px;margin:0;padding:6px 11px;font:600 13px/18px system-ui;color:#bfd0d5;cursor:pointer;list-style:none}
+#agentStream summary::-webkit-details-marker{display:none}
+#agentStream summary:before{content:"";flex:none;width:7px;height:7px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:3px}
+#agentStream details[open]>summary:before{transform:rotate(135deg)}
+#agentStream summary b{font:inherit}
+#agentStream summary small{float:none;margin:0 0 0 auto;color:var(--muted);font:400 11px/18px system-ui}
+.agentTool pre{padding:9px 12px;line-height:1.45;max-height:min(30vh,280px);font-size:12px}
+#agentStream .toolRun>.agentTool>summary{display:none}
+.toolRun>.agentTool{border:0;border-radius:0}
+#agentStream .earlierSteps>summary{font-weight:400;color:var(--muted);font-size:12px;min-height:28px;padding:4px 12px 4px 28px}
+.earlierSteps>.agentTool{margin:4px 8px 5px 24px}
 .stepIn{animation:stepUp .19s ease-out}
 .stepDone,.settle{animation:finishGlow .3s ease-out}
 .settle pre{animation:stowStep .3s forwards}

@@ -1,6 +1,6 @@
 # ComfyBridge
 
-**[Open the beta 149 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.149)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.149/ComfyBridge-0.1.0-beta.149.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.149/ComfyBridge-Setup-0.1.0-beta.149.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
+**[Open the beta 150 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.150)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.150/ComfyBridge-0.1.0-beta.150.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.150/ComfyBridge-Setup-0.1.0-beta.150.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
 
 <img src="artwork/comfybridge.png" width="128" alt="ComfyBridge white cube and play icon on black">
 
@@ -9,6 +9,8 @@ An Android remote for an existing Windows ComfyUI installation. The phone edits 
 **Local project:** this PC's canonical checkout is `E:\ComfyBridge`. Source, builds, installed app data, local LLMs and archived work are consolidated there. See [the local folder map](docs/local-layout.md) for private-data exclusions, compatibility links and external ComfyUI dependencies. Run `Start-ComfyBridge.ps1` to open the installed PC panel.
 
 **Working on the project:** agents and contributors should start with [AGENTS.md](AGENTS.md) for the code map, build/test commands, live queue preservation and delivery instructions.
+
+**Beta 150** centers Agent tool labels, tightens spacing and groups consecutive calls across messages under one count. Expand Earlier steps to review the history while keeping the latest output visible.
 
 **Beta 149** adds live tool cards, grouped steps, Markdown and a turn timer to Agent. Choose Steer or Queue during work, tap the meter for details and manage schedules in the main panel. Sessions now show automation clocks and archive controls. The desktop connection panel folds away while keeping power and status visible.
 

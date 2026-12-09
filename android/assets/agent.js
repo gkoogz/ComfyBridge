@@ -129,7 +129,7 @@ const Agent=(()=>{
  }
  const markdown=window.markdownit({html:false,linkify:false,breaks:true});
  markdown.disable(['image','link','autolink']);
- function prose(text){return text?'<div class="agentProse">'+markdown.render(text)+'</div>':'';}
+ function prose(text){return text?.trim()?'<div class="agentProse">'+markdown.render(text)+'</div>':'';}
  function smooth(node,m,old){
   if(!last?.busy||m.type!=='assistant')return;
   const el=$('#agentStream');
@@ -167,32 +167,48 @@ const Agent=(()=>{
    if(t===tail)t.open=true;
    else if(t.open&&!t.classList.contains('settle')){
     if(!animate)t.open=false;
-    else{t.classList.add('settle');setTimeout(()=>{if(!t.dataset.manual)t.open=false;t.classList.remove('settle');},300);}
+    else{t.classList.add('settle');setTimeout(()=>{if(!t.dataset.manual&&!t.parentElement?.matches('.toolRun'))t.open=false;t.classList.remove('settle');},300);}
    }
   }
-  // Group adjacent tool-only steps. Leave the newest card visible outside.
-  const oldGroups=new Map($$('.toolRun',el).map(g=>[g.dataset.start,g.open]));
-  for(const g of $$('.toolRun',el))g.replaceWith(...Array.from(g.children).slice(1));
+  // Tool runs span messages. Keep slots for the next incremental patch.
   let run=[],name='';
   function finish(){
-   if(run.length>=2){
-    const group=document.createElement('details');group.className='toolRun';group.dataset.start=run[0].dataset.mid||run[0].dataset.key;
-    group.open=oldGroups.get(group.dataset.start)??false;
-    const title=document.createElement('summary');title.textContent=name+' × '+run.length;
-    group.append(title);run[0].before(group);group.append(...run);
+   if(run.length>1){
+    const first=run[0],last=run.at(-1),group=document.createElement('details');
+    group.className='toolRun';group.open=first.runOpen??(last===tail);
+    const title=document.createElement('summary');
+    title.textContent=name+' × '+run.length;
+    title.onclick=()=>{first.runOpen=!group.open;};
+    const earlier=document.createElement('details');
+    earlier.className='earlierSteps';earlier.open=!!first.historyOpen;
+    earlier.innerHTML='<summary>Earlier steps</summary>';
+    earlier.firstChild.onclick=()=>{first.historyOpen=!earlier.open;};
+    first.before(group);group.append(title,earlier);
+    for(const t of run){
+     t.slotMarker=document.createComment('tool');t.before(t.slotMarker);
+     (t===last?group:earlier).append(t);
+    }
+    last.classList.remove('settle');last.open=true;
    }
-   run=[];
+   run=[];name='';
   }
-  for(const parent of [...$$('.agentMessage',el),el]){
-   let index=0;
-   for(const n of Array.from(parent.children)){
-   const tool=n.matches('.agentTool')?n:n.childElementCount===1?n.querySelector(':scope > .agentTool'):null;
-   if(tool===n)n.dataset.key=parent.dataset.mid+'-'+index++;
-   const label=tool&&tool!==tail?$('b',tool).textContent:'';
-   if(!label||label!==name)finish();
-   name=label;if(label)run.push(n);
+  for(const msg of el.children){
+   if(!msg.matches('.fromAgent')){finish();continue;}
+   for(const n of Array.from(msg.children)){
+    if(!n.matches('.agentTool')){finish();continue;}
+    const label=$('b',n).textContent.trim();
+    if(label!==name)finish();
+    name=label;run.push(n);
+   }
   }
-   finish();
+  finish();
+ }
+ function unpack(el){
+  for(const group of $$('.toolRun',el)){
+   for(const t of $$('.agentTool',group)){
+    t.slotMarker.replaceWith(t);delete t.slotMarker;
+   }
+   group.remove();
   }
  }
  function message(m){
@@ -205,6 +221,7 @@ const Agent=(()=>{
  function showMessages(data,prepend=false){
   const el=$('#agentStream'),before=el.scrollHeight,wasEnd=before-el.scrollTop-el.clientHeight<85;
   const initial=data.reset||!!$('.agentEmpty',el);if(initial)el.replaceChildren();
+  if(data.messages.length)unpack(el);
   const existing=new Map($$('[data-mid]',el).map(n=>[n.dataset.mid,n]));
   if(prepend||!existing.size)older=data.cursor||null;
   const animate=!initial&&!prepend&&!data.reset;
@@ -220,6 +237,7 @@ const Agent=(()=>{
     node.outerHTML=html;
     const fresh=$('[data-mid="'+CSS.escape(m.id)+'"]',el);
     fresh.source=html;fresh.payload=m;$$('.agentTool',fresh).forEach((d,i)=>{
+     const prior=$$('.agentTool',node)[i];d.runOpen=prior?.runOpen;d.historyOpen=prior?.historyOpen;
      d.open=!!opened[i]?.[0];if(opened[i]?.[1])d.dataset.manual='1';
      if(animate&&!opened[i])d.classList.add('stepIn');
      if(animate&&opened[i]&&opened[i][2]!==$('small',d)?.textContent)d.classList.add('stepDone');
@@ -231,7 +249,7 @@ const Agent=(()=>{
     if(animate){item.classList.add('stepIn');smooth(item,m);}
    }
   }
-  if(data.messages.length)organize(el,animate);
+  if(data.messages.length){organize(el,animate);for(const n of $$('.fromAgent',el))n.hidden=!n.childElementCount;}
   $('#agentOlder').hidden=!older;
   if(!el.childElementCount)el.innerHTML='<div class="agentEmpty"><strong>What would you like to work on?</strong><small>OpenCode runs on your PC.</small></div>';
   if(prepend)el.scrollTop+=el.scrollHeight-before;
