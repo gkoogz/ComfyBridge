@@ -39,6 +39,27 @@ const Agent=(()=>{
   $('#hamburger').setAttribute('aria-controls','drawer');
   $('#hamburger').setAttribute('aria-label','Open menu');
  }
+ let healthState=null;
+ function health(value){
+  const previous=healthState;
+  if(value!==undefined)healthState=value;
+  const dot=$('#statusDot'),h=healthState;
+  const checked=connected&&h,local=checked&&h.router!=='unconfigured';
+  const ready=checked&&h.service==='ready'&&(!local||h.router==='ready');
+  const label=checked?'OpenCode '+h.service+(local?' · Inkling '+h.router:''):connected?'Checking Agent':'Disconnected';
+  const state=!connected?'offline':ready?'ready':!h||[h.service,h.router].some(x=>['starting','checking','retrying'].includes(x))?'checking':'offline';
+  const nav=$('[data-nav=agent]');
+  nav.dataset.health=state;nav.title=label;
+  dot.dataset.health=state;
+  dot.title=page==='agent'?label:connected?'Connected':'Disconnected';
+  dot.setAttribute('aria-label',dot.title);
+  const detail=$('#agentHealth');
+  if(detail&&detail.textContent!==label)detail.textContent=label;
+  if(hasPage()&&checked&&previous&&previous.service!=='ready'&&h.service==='ready'){
+   nextList=0;wake();
+  }
+  if(hasPage()&&value&&$('#meterDetail'))meters();
+ }
  function problem(message=''){
   if(!hasPage())return;
   $('#agentError').hidden=!message;$('#agentError span').textContent=message;
@@ -593,7 +614,7 @@ const Agent=(()=>{
    $('.phaseDetail',status).textContent=phase;
   }
   if($('#meterDetail')){
-   const rows=[['Status',phase],['Context',summary],['10 seconds',s.live?$('#agentRate').textContent:'—'],['Turn average',turn],['First token',s.ttft!=null?(s.ttft/1000).toFixed(2)+'s':'—'],['Output tokens',s.output??0],['Model steps',s.steps??0],['Cost','$'+(s.cost||0).toFixed(4)]];
+   const rows=[['OpenCode',healthState?.service||'Unknown'],['Inkling',healthState?.router||'Unknown'],['Status',phase],['Context',summary],['10 seconds',s.live?$('#agentRate').textContent:'—'],['Turn average',turn],['First token',s.ttft!=null?(s.ttft/1000).toFixed(2)+'s':'—'],['Output tokens',s.output??0],['Model steps',s.steps??0],['Cost','$'+(s.cost||0).toFixed(4)]];
    $('#meterDetail').innerHTML=rows.map(([k,v])=>`<div>${k}<b>${esc(v)}</b></div>`).join('')+'<div>Elapsed<b class="turnClock"></b></div>'+(s.partial?'<small>Based on recent steps</small>':'');
   }
   tickClock();
@@ -652,7 +673,7 @@ const Agent=(()=>{
   entry.oninput=()=>{closeFloats();drafts.set(sid,entry.value);resize();};
   entry.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!e.shiftKey&&(window.Desktop||e.ctrlKey||e.metaKey)){e.preventDefault();submitChoice();}};
   $('#agentSubmit').onclick=submitChoice;$('#agentStop').onclick=e=>cancel(e.currentTarget.dataset.job);
-  drawList();resize();meters();revision='';known={};nextList=0;
+  health();drawList();resize();meters();revision='';known={};nextList=0;
   if(wide())sidebar(true);
   connection(connected);
  }
@@ -668,5 +689,5 @@ const Agent=(()=>{
   if(e.key==='Escape'&&$('#automationPage')){returnChat();return;}
   if(e.key==='Escape'&&hasPage()&&!$('#modal').open&&!$('#drawer').classList.contains('open')&&opened())sidebar(false);
  });
- return {render,leave,connection,openJob,sidebar,layer,dual,isOpen:opened};
+ return {health,render,leave,connection,openJob,sidebar,layer,dual,isOpen:opened};
 })();

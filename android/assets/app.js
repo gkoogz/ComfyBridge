@@ -118,10 +118,10 @@ function paintConnectionStatus(){
  status.textContent=connected?(window.Desktop?'Local studio':'PC connected'):connecting?'Connecting…':wanted?'Reconnecting…':'Disconnected';
  status.parentElement.dataset.state=connected?'online':working?'connecting':'offline';
 }
-function connection(value){const changed=connected!==value;connected=value;if(changed){CivitaiBrowser.connectionChanged(value);if(page==='agent')Agent.connection(value);}ModelPreviews.connected(value);prefetchVisibility();paintChatStatus();$$('.dot').forEach(d=>d.classList.toggle('connected',value));$('#statusDot').setAttribute('aria-label',value?'Connected':'Disconnected');paintConnectionStatus();}
+function connection(value){const changed=connected!==value;connected=value;if(changed){CivitaiBrowser.connectionChanged(value);if(page==='agent')Agent.connection(value);}ModelPreviews.connected(value);prefetchVisibility();paintChatStatus();$$('.dot').forEach(d=>d.classList.toggle('connected',value));$('#statusDot').setAttribute('aria-label',value?'Connected':'Disconnected');paintConnectionStatus();Agent.health(value?undefined:null);}
 function dashboardVisible(){return window.Desktop||$('#drawer').classList.contains('open');}
 function render(){
- document.body.dataset.page=page;
+ document.body.dataset.page=page;Agent.health();
  if(!['image','video'].includes(page))removeNoteColumn();
  $('#browseTop').hidden=page!=='browse';
  $('#browseHello').hidden=page!=='browse';$('#browseRefresh').hidden=page!=='browse';$('#pageTitle').textContent=page[0].toUpperCase()+page.slice(1);$('#presetButton').hidden=!['image','video'].includes(page);$('#presetButton').innerHTML=esc(presetName||'Current settings')+' <span>⌄</span>';
@@ -169,7 +169,7 @@ function unreachable(e){
 async function heartbeat(){
  if(connected&&!document.hidden){ModelPreviews.wake();ModelPreviews.refresh();if(!catalog&&!catalogLoading&&retryCatalogAt&&Date.now()>=retryCatalogAt)loadCatalog();if(Date.now()>=nextSettings)syncSettings();if(notesVisible()&&Date.now()>=nextNoteSync)syncNotes();}
  if(!wanted||probing||connecting||document.hidden||Date.now()<nextProbe)return;const id=epoch;probing=true;
- try{await api('ping');if(id===epoch)reached();}catch(e){if(id===epoch)unreachable(e);}finally{probing=false;}
+ try{const ping=await api('ping');if(id===epoch){reached();Agent.health(ping?.agent||null);}}catch(e){if(id===epoch)unreachable(e);}finally{probing=false;}
 }
 function machinePulse(label){
  return '<div class="sectionline"><h2>Machine pulse</h2><span class="pill" id="liveLabel">'+label+'</span></div><div class="telemetry">'+
@@ -218,7 +218,7 @@ function renderBridge(){
   const session=++epoch;catalog=null;
   try{
    if(enroll){await new Promise((resolve,reject)=>{const id=++rpcId;pending.set(id,{resolve,reject});Native.pair(id,url,code);});if(session!==epoch)return;editPair=false;pairAddress=null;}
-   if(session!==epoch)return;wanted=true;await api('ping');if(session===epoch)reached();
+   if(session!==epoch)return;wanted=true;const ping=await api('ping');if(session===epoch){reached();Agent.health(ping?.agent||null);}
   }catch(e){if(session===epoch){if(wanted)unreachable(e);else bridgeError='Pairing: '+e.message;}}
   finally{connecting=false;renderBridge();}
  };

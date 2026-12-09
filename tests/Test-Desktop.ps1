@@ -33,7 +33,7 @@ with sqlite3.connect(p/'ComfyBridge/library.sqlite') as db:
         ('3f59770998574a8c80c18ed7d02b5389',str(p/'root/output/ComfyBridge/fixture.mp4'),'','video',100,3,0))
 '@ | & $Python - $test
 if($LASTEXITCODE){throw 'Fixture database creation failed'}
-$files=@('bridge/Tray.cs','bridge/Panel.cs','bridge/Studio.cs','bridge/ReleaseUpdates.cs','bridge/Pairing.cs','bridge/Desktop.cs','tests/DesktopTests.cs') | ForEach-Object {Join-Path $root $_}
+$files=@('bridge/Tray.cs','bridge/AgentHealth.cs','bridge/Panel.cs','bridge/Studio.cs','bridge/ReleaseUpdates.cs','bridge/Pairing.cs','bridge/Desktop.cs','tests/DesktopTests.cs') | ForEach-Object {Join-Path $root $_}
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /platform:x64 @webviewRefs /main:DesktopTests "/out:$test\DesktopTests.exe" "/win32icon:$root\artwork\comfybridge.ico" /reference:System.Numerics.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll @files
 if($LASTEXITCODE){throw 'Desktop test compilation failed'}
 & "$test\DesktopTests.exe" $Python

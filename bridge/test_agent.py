@@ -156,6 +156,12 @@ class TestQueue(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reset['reset'])
         self.assertEqual(reset['messages'],transcript)
 
+    async def test_session_list_during_service_restart(self):
+        result = {'sessions': []}
+        self.service.sessions = AsyncMock(side_effect=[ValueError('starting'),result])
+        self.assertEqual(await self.service.action('sessions',{}),result)
+        self.assertEqual(self.service.sessions.await_count,2)
+
     async def test_steer_and_queue_are_distinct(self):
         body = dict(self.body, delivery='steer')
         with self.assertRaises(ValueError):

@@ -31,7 +31,13 @@
 #agentList strong{font-weight:550}
 #agentList small,#agentLink,.agentEmpty small,.agentSchedule small{font-size:12px;color:var(--muted)}
 #agentList p,#agentLink{padding:9px}
-#agentLink{border-top:1px solid var(--line);overflow-wrap:anywhere}
+#agentHealth{border-top:1px solid var(--line);padding:9px 9px 0;font-size:12px;color:#c4d4d0}
+#agentLink{overflow-wrap:anywhere}
+#drawer [data-nav=agent][data-health]::after{content:"";margin-left:auto;background:#e4797d;width:8px;height:8px;border-radius:50%;flex:none}
+#drawer [data-nav=agent][data-health=ready]::after{background:var(--mint)}
+#drawer [data-nav=agent][data-health=checking]::after{background:#e3b864}
+body[data-page=agent] #statusDot[data-health=checking]{background:#e3b864;box-shadow:none}
+body[data-page=agent] #statusDot[data-health=offline]{background:#e4797d;box-shadow:none}
 body[data-page=agent] #workspace{display:flex;flex-direction:column;overflow:hidden}
 body[data-page=agent] #workspace>header{flex:none;min-height:58px;height:60px;padding:6px 12px;gap:9px}
 body[data-page=agent] #headerIdentity{flex:1;min-width:0}

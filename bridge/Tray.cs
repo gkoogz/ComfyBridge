@@ -21,8 +21,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("Comfy Bridge")]
 [assembly: System.Reflection.AssemblyDescription("Phone to ComfyUI bridge")]
 [assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.1.0.153")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-beta.153")]
+[assembly: System.Reflection.AssemblyFileVersion("0.1.0.154")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-beta.154")]
 
 partial class Bridge : ApplicationContext {
     static readonly string Home = AppDomain.CurrentDomain.BaseDirectory;
@@ -48,6 +48,7 @@ partial class Bridge : ApplicationContext {
     static SemaphoreSlim connections = new SemaphoreSlim(24,24);
     EventWaitHandle panelSignal;
     bool trimmed;
+    static AgentHealth agentHealth;
     NotifyIcon tray;
     Form monitor;
     System.Windows.Forms.Timer timer;
@@ -93,10 +94,14 @@ partial class Bridge : ApplicationContext {
         }
     }
     Bridge() {
+        agentHealth=new AgentHealth(Data);
         tray=new NotifyIcon { Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath), Visible=true, Text=TrayText("waiting for phone") };
         var menu=new ContextMenuStrip();
         menu.Items.Add("Open ComfyBridge",null,(s,e)=>ShowMonitor());
         menu.Items.Add(VersionLabel()).Enabled=false;
+        var healthItem=menu.Items.Add(agentHealth.Label);
+        healthItem.Enabled=false;
+        menu.Opening+=(s,e)=>healthItem.Text=agentHealth.Label;
         menu.Items.Add("Check for updates",null,(s,e)=>CheckForRelease(true));
         menu.Items.Add("Open logs",null,(s,e)=>Process.Start("explorer.exe",Data));
         menu.Items.Add("Close ComfyBridge (queued jobs finish)",null,(s,e)=>{Server(false,false);tray.Visible=false;Application.ExitThread();});
@@ -239,7 +244,7 @@ partial class Bridge : ApplicationContext {
                 await Reply(stream,200,payload);return;
             }
             if(path=="/api/disconnect"){lock(phones){phones.Remove(device);watchers.Remove(device);}await Reply(stream,200,"{}");return;}
-            if(path=="/api/ping"){if(device!=desktopDevice){lock(phones)phones[device]=DateTime.UtcNow;}await Reply(stream,200,"{\"ok\":true,\"name\":\"Comfy Bridge\"}");return;}
+            if(path=="/api/ping"){if(device!=desktopDevice){lock(phones)phones[device]=DateTime.UtcNow;}await Reply(stream,200,new JavaScriptSerializer().Serialize(new {ok=true,name="Comfy Bridge",agent=agentHealth.Snapshot}));return;}
             if(identified&&device!=desktopDevice&&path.StartsWith("/api/batch/")){lock(phones)watchers[device]=DateTime.UtcNow;}
             if(path=="/api/metrics"){await Reply(stream,200,Metrics());return;}
             string lengthText;long length=0;

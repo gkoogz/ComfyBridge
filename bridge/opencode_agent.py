@@ -341,7 +341,13 @@ class Service:
 
     async def action(self, action, body):
         if action == 'sessions':
-            return await self.sessions(body)
+            # The active-session endpoint can be up before the catalogue and
+            # plugins finish initializing. Retry this read only, never a send.
+            try:
+                return await self.sessions(body)
+            except (*WAIT, ValueError, KeyError):
+                await asyncio.sleep(.8)
+                return await self.sessions(body)
         if action == 'new':
             directory = Path(str(body.get('directory') or Path.home()))
             if not directory.is_absolute() or str(directory).startswith('\\\\') or not directory.is_dir():

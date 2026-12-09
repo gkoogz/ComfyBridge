@@ -2,6 +2,12 @@
 
 Agent is a second client for the Windows OpenCode service. The desktop app, native OpenCode mobile client and ComfyBridge share the PC's sessions and scheduled prompts. The phone needs a connection to its paired PC. The PC continues accepted work after a phone disconnects.
 
+## Automatic startup and recovery
+
+On linked PCs the Windows tray checks the authenticated OpenCode active-session endpoint and, when configured, the Inkling model catalogue at launch and about every eight seconds. It starts a missing service using the installed OpenCode CLI or the local llama-server path declared in the OpenCode-Inkling startup helper. The router uses the existing preset and key files. These checks do not submit prompts or load model weights. Closing the tray stops supervision and leaves native services alone.
+
+The Agent indicator uses the cached service checks carried by the normal bridge ping. Open the meter or tray menu for separate states. Green means the endpoints responded, amber means checking or starting, and red means attention is needed. Occupied ports, timeouts and rejected credentials do not trigger destructive restarts. Failed launches retry at 30-second intervals. Unlink Agent to disable this supervision.
+
 ## Working in Agent
 
 Open **Automations** to fill the main pane with schedules. A clock marks linked sessions. The archive button beside a session moves it out of the main list. Use the same control in Archive to restore it.

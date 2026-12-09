@@ -9,7 +9,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4500);
    await p.route('https://bridge.test/**',r=>r.fulfill({path:path.join(__dirname,'../android/assets',new URL(r.request().url()).pathname.slice(1)||'index.html')}));
    await p.addInitScript(d=>{
-    const config={paired:false,device:'pc',version:'0.1.0-beta.153'};
+    const config={paired:false,device:'pc',version:'0.1.0-beta.154'};
     if(!d){window.Native={configuration:()=>JSON.stringify(config),notificationRoute:()=>''};return;}
     window.Desktop=true;window.desktopConfiguration=config;
     const callbacks=[];window.chrome??={};window.chrome.webview={addEventListener:(n,cb)=>callbacks.push(cb),postMessage:m=>{
@@ -40,6 +40,12 @@ const assert=require('node:assert/strict'),path=require('node:path');
    assert(await p.locator('#drawer').evaluate(d=>!d.classList.contains('open')));
    assert(await p.locator('[data-agent-session=ses_first] .scheduleClock').isVisible());
    await p.click('[data-agent-session=ses_first]');await p.waitForSelector('.agentTool');
+   for(const [router,state] of [['starting','checking'],['auth failed','offline'],['ready','ready']]){
+    await p.evaluate(router=>Agent.health({service:'ready',router}),router);
+    assert.equal(await p.locator('#statusDot').getAttribute('data-health'),state);
+    assert.equal(await p.locator('[data-nav=agent]').getAttribute('data-health'),state);
+    assert((await p.locator('#agentHealth').textContent()).includes('Inkling '+router));
+   }
    assert.equal(await p.locator('#agentContext span').innerText(),'100k');
    assert.equal(await p.locator('#agentRate').innerText(),'31.2 tok/s');
    assert.equal(await p.locator('#agentStream img').count(),0);
