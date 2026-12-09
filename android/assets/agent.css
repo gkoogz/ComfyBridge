@@ -1,0 +1,110 @@
+/* Dual navigation uses the same slide distance on the phone and the studio. */
+#agentDrawer,#agentShade{position:fixed;inset:0;touch-action:pan-y;z-index:35}
+#agentShade{background:#0009}
+#agentDrawer{
+ inset:0 auto 0 0;width:min(320px,88vw);z-index:36;background:#0c1114;
+ display:flex;flex-direction:column;gap:5px;border-right:1px solid #233038;
+ padding:calc(10px + var(--status-inset)) 10px max(10px,env(safe-area-inset-bottom));
+ transform:translateX(-101%);transition:transform .22s;overflow:hidden
+}
+#agentDrawer.open{transform:translateX(0)}
+.dragging #agentDrawer{transition:none}
+#agentDrawer button,.agentThread button:not(.green),#agentMeters button,.agentSchedule button{
+ border:1px solid transparent;min-height:36px;padding:7px 10px;background:transparent;color:var(--text);font-size:14px;border-radius:9px
+}
+#agentDrawer .agentBar,.agentThreadTop,.agentControls,.agentSearch,#agentMeters:not([hidden]){display:flex;align-items:center;gap:7px}
+#agentDrawer .agentBar{margin-bottom:8px}
+#agentDrawer .agentBar strong{font-size:17px;letter-spacing:-.5px}
+#agentDrawer .agentBar button{font-size:21px;line-height:1;padding:6px 9px}
+#agentDismiss{margin-left:auto}
+#agentDrawer :is(#agentNew,#agentTimers){min-height:43px;display:flex;align-items:center;gap:11px;font-weight:600}
+#agentDrawer #agentNew{background:#17362b;color:var(--mint)}
+#agentDrawer>button span{font-size:21px;line-height:1}
+.agentSearch{margin:10px 0 3px}
+#agentFind{min-width:0;height:36px;padding:7px 10px;border-radius:9px;font-size:14px}
+#agentDrawer #agentArchive{font-size:12px;color:var(--muted);padding:6px}
+#agentDrawer #agentArchive[aria-pressed=true],#agentDrawer button.chosen{color:var(--mint);background:#1b2929}
+#agentList{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#agentList button{min-height:56px;display:flex;width:100%;align-items:center;gap:8px;justify-content:space-between;text-align:left}
+#agentList span{min-width:0;flex:1}
+#agentList :is(strong,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#agentList strong{font-weight:550}
+#agentList small,#agentLink,.agentEmpty small,.agentSchedule small{font-size:12px;color:var(--muted)}
+#agentList p,#agentLink{padding:9px}
+#agentLink{border-top:1px solid var(--line);overflow-wrap:anywhere}
+body[data-page=agent] #workspace{display:flex;flex-direction:column;overflow:hidden}
+body[data-page=agent] #workspace>header{flex:none;min-height:58px;height:60px;padding:6px 12px;gap:9px}
+body[data-page=agent] #headerIdentity{flex:1;min-width:0}
+body[data-page=agent] #pageTitle{font-size:19px}
+body[data-page=agent] #statusDot{margin:0 3px}
+body[data-page=agent] #linkNotice{flex:none;font-size:12px}
+#agentMeters{margin-left:auto;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+#agentMeters #agentQueue{font-size:13px;padding:2px 6px;color:var(--mint)}
+#agentMeters #agentContext{width:43px;height:43px;font-size:11px;font-weight:650;padding:3px;border:0;border-radius:50%;background:conic-gradient(var(--mint) var(--used,0%),#263339 0)}
+#agentContext span{display:grid;place-items:center;background:black;width:100%;height:100%;border-radius:50%}
+body[data-page=agent] #main{width:100%;padding:0;margin:0 auto;max-width:920px;flex:1;min-height:0;display:flex}
+.agentThread{flex:1;min-width:0;display:flex;flex-direction:column;padding-inline:clamp(12px,3vw,28px)}
+.agentThreadTop{flex:none;border-bottom:1px solid #1b282e;padding:5px 0}
+.agentThread #agentTitle{padding-left:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex:1;text-align:left;font-weight:650;font-size:16px}
+.agentThread #agentEdit{letter-spacing:2px;color:var(--muted)}
+#agentError:not([hidden]){display:flex;align-items:center;justify-content:space-between;font-size:13px;color:#efc687;padding:4px 0}
+.agentThread #agentOlder{font-size:12px;color:var(--muted);min-height:30px;align-self:center}
+#agentStream{position:relative;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:thin;padding:10px 3px}
+.agentEmpty{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:8px;height:100%;text-align:center}
+.agentEmpty strong{font-size:21px;letter-spacing:-.4px}
+.agentThread #agentStart{color:var(--mint);border-color:#33594a}
+.agentMessage,.agentEvent,.agentSchedule p,#agentQuestions p{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.agentMessage{margin:9px 0 18px;line-height:1.58;font-size:15px}
+.fromUser{margin-left:auto;padding:10px 14px;background:#172528;border-radius:16px 16px 3px 16px;width:fit-content;max-width:89%}
+.fromAgent{padding:0 3px}
+.agentMessage pre,.agentMessage code{background:#101619;color:#d5ebe3;font:13px/1.5 Consolas,monospace;border-radius:6px}
+.agentMessage pre{margin:6px 0;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.agentMessage code{padding:1px 4px}
+.agentTool{margin:6px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.agentTool summary{cursor:pointer;padding:8px 12px;font-size:13px;color:var(--muted)}
+.agentTool summary small{float:right}
+.agentTool pre{max-height:260px;overflow:auto;margin:0}
+.agentEvent{font-size:12px;color:var(--muted);text-align:center}
+#agentStatus,.agentThread .agentControls button{font-size:12px}
+#agentStatus{color:var(--muted);margin:5px 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:18px}
+.agentCompose{flex:none;padding-bottom:max(12px,env(safe-area-inset-bottom));background:#000}
+.agentInput{border:1px solid #324148;border-radius:18px;overflow:hidden;background:#101619;padding:8px}
+.agentInput:focus-within{border-color:#659c89}
+#agentText{resize:none;min-height:46px;padding:5px 7px;background:none;border:none;outline:none;width:100%;line-height:1.45;font-size:16px;display:block}
+.agentControls{gap:3px}
+.agentThread #agentMode,.agentThread #agentModel{min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;padding-inline:7px;color:var(--muted)}
+.agentThread #agentMode{color:var(--mint);max-width:36%}
+.agentThread #agentModel{margin-right:auto}
+.agentThread #agentSubmit,.agentThread #agentStop{flex:none;width:40px;height:40px;min-height:40px;border-radius:13px;font-size:23px;line-height:1;padding:0;font-weight:600}
+.agentThread #agentStop{font-size:16px;color:var(--red);background:#421e23}
+#agentPending,#agentQuestions{max-height:24vh;overflow:auto;overflow-wrap:anywhere}
+#agentPending>div,#agentQuestions>*{padding:8px 12px;background:#111c20;border:1px solid var(--line);border-radius:12px;font-size:14px;margin:4px 0}
+#agentPending small{color:var(--mint);margin-right:6px}
+.agentThread #agentPending button{color:var(--red)}
+#agentQuestions button,.agentSchedule button{color:var(--mint);border-color:#315947}
+.agentForm,#agentSchedules{display:flex;flex-direction:column;gap:16px;max-width:650px;margin:12px auto}
+.agentForm label{display:grid;gap:6px;color:var(--text)}
+.agentForm input,.agentForm select,.agentForm textarea{font-size:16px}
+.agentForm [role=alert],.agentFail{color:var(--red)}
+.agentSchedule{border-bottom:1px solid var(--line);padding:8px 0 18px}
+.agentSchedule small,.agentSchedule details{display:block;margin:7px 0}
+.agentSchedule summary{cursor:pointer}
+.agentSchedule button{margin-right:5px}
+.agentThumb{font-size:22px;color:var(--mint)}
+@media(hover:hover){
+ #agentDrawer button:hover,.agentThread button:not(.green):hover,#agentMeters #agentQueue:hover{background:#1d2b30}
+}
+.desktop body[data-page=agent]{--agent-width:min(330px,88vw)}
+.desktop body[data-page=agent] #workspace{left:0}
+.desktop body.agentPinned #workspace{left:var(--agent-width)}
+.desktop body[data-page=agent] #drawer,.desktop body[data-page=agent] #agentDrawer{top:var(--desktop-top);width:var(--agent-width);padding-top:9px}
+.desktop body[data-page=agent] #drawer{z-index:50;transform:translateX(-101%)!important;transition:transform .22s}
+.desktop body[data-page=agent] #drawer.open{transform:translateX(0)!important}
+.desktop body[data-page=agent] #shade:not([hidden]){display:block!important;top:var(--desktop-top);z-index:40}
+.desktop body[data-page=agent] #agentShade{top:var(--desktop-top)}
+.desktop body[data-page=agent] #hamburger{display:grid!important;place-items:center}
+.desktop body[data-page=agent] #desktopPanelToggle{display:none}
+@media(max-width:360px){body[data-page=agent] #workspace>header{padding-inline:5px;gap:5px}#agentMeters:not([hidden]){gap:3px}body[data-page=agent] #pageTitle{font-size:16px}}
+@media(prefers-reduced-motion:reduce){#agentDrawer{transition:none}}
+
+#agentStream,#agentList,#agentPending,#agentQuestions,.agentTool pre{touch-action:pan-y pinch-zoom}

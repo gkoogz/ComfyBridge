@@ -46,7 +46,7 @@ function bindFrame(el,id){
 const showsQueue=()=>dashboardVisible()||['image','video'].includes(page);
 async function watchFrames(){
  const job=liveJob(active);
- if(!showsQueue()||!connected||document.hidden||!imagePreviewProtocol||job?.status!=='running'){
+ if(!showsQueue()||!connected||document.hidden||!imagePreviewProtocol||job?.kind==='agent'||job?.status!=='running'){
   stopFrames();return;
  }
  if(frameStream?.id===job.id)return;

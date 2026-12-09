@@ -25,6 +25,7 @@
 | Pairing and release checks | `bridge/Pairing.cs`, `ReleaseUpdates.cs` and Android counterparts |
 | Durable generation queue and ComfyUI transport | `bridge/worker.py`, `workflows.py` |
 | Shared settings, notes, history and desktop workspace | `bridge/studio.py` |
+| Agent and OpenCode | `bridge/opencode_agent.py`, `opencode-gate.mjs`, `link_opencode.py`, `worker.py`, `android/assets/agent.js`, `agent.css`, [setup and boundaries](docs/opencode-agent.md) |
 | Chat and Quick edit | `bridge/chat.py`, `quick_edit.py`; `android/assets/chat.js`, `chat-format.js`, `quick-edit.js` |
 | GPU handoff, pause checkpoints and cancellation | `bridge/gpu_handoff.py`, `comfybridge_checkpoint.py`, `comfybridge_eros_vsa.py`, `cancel_recovery.py`, `handoff.py` |
 | Inputs, reproducible recipes and ancestry | `bridge/recipes.py`, `provenance.py`, `extension.py` |
@@ -78,6 +79,9 @@ vertical scrolling and horizontal navigation together.
 - Use the existing GPU coordinator for chat and Quick edit. Preserve cooperative
   checkpointing, queue holds and resumption; arbitrary process suspension does
   not release VRAM. Unsupported work finishes before handing off.
+- Agent shares the durable PC queue. Preserve the native family queue and
+  native OpenCode service. Use isolated sessions and neutral fixtures for
+  tests. Never print service credentials, model configuration or session text.
 - Queued generations must survive disconnected phones and unclean exits. Keep
   multi-phone ownership checks and shared state sync working.
 - The Windows X/Alt+F4 hides to tray. Explicit close is in the tray context menu.
@@ -103,6 +107,8 @@ and the existing ComfyUI Python environment. No Gradle or Electron is used.
 .\tests\Test-Panel.ps1
 node tests/android-assets.cjs
 # Set PLAYWRIGHT_MODULE to an available Playwright installation if needed:
+node tests/agent-gate.cjs
+node tests/agent.cjs
 node tests/desktop.cjs
 node tests/browse.cjs
 node tests/model-browser.cjs

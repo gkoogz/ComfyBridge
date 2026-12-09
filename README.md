@@ -1,6 +1,6 @@
 # ComfyBridge
 
-**[Open the beta 146 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.146)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.146/ComfyBridge-0.1.0-beta.146.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.146/ComfyBridge-Setup-0.1.0-beta.146.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
+**[Open the beta 147 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.147)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.147/ComfyBridge-0.1.0-beta.147.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.147/ComfyBridge-Setup-0.1.0-beta.147.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
 
 <img src="artwork/comfybridge.png" width="128" alt="ComfyBridge white cube and play icon on black">
 
@@ -9,6 +9,8 @@ An Android remote for an existing Windows ComfyUI installation. The phone edits 
 **Local project:** this PC's canonical checkout is `E:\ComfyBridge`. Source, builds, installed app data, local LLMs and archived work are consolidated there. See [the local folder map](docs/local-layout.md) for private-data exclusions, compatibility links and external ComfyUI dependencies. Run `Start-ComfyBridge.ps1` to open the installed PC panel.
 
 **Working on the project:** agents and contributors should start with [AGENTS.md](AGENTS.md) for the code map, build/test commands, live queue preservation and delivery instructions.
+
+**Beta 147** adds **Agent** above Browse on Windows and Android. Open your existing OpenCode sessions and automations, follow tool calls, and queue work alongside images and videos. OpenCode runs on the PC. [Read the setup and security guide](docs/opencode-agent.md) before linking a PC. Linking gives paired devices access to OpenCode and its tools.
 
 **Beta 146** recovers from stalled ComfyUI startup while preserving saved jobs. The worker retries a failed launch and keeps current and previous renderer logs in `local/data`.
 
@@ -202,7 +204,7 @@ Older jobs may have no recorded start. A ≥ time counts from when the upgrade f
 
 ## Notepad
 
-Open **Notepad** from the sidebar to write wrapped text anywhere on the page. An empty pad has 80 writable lines. Once you type, it keeps 30 blank lines beneath your text. **Add sticky** colors the cursor’s row or the rows in a selection. Enter inside a sticky expands it. Backspace at the start of the following row removes its color and keeps the text. Five colors cycle and stay with the note when it syncs. Notes save on the phone as you type and sync through the paired PC. If two phones edit offline at the same time, both drafts are kept in the shared text.
+In Image or Video, swipe left or tap the right caret beside the prompt controls to open **Notepad**. On a wide desktop it sits alongside the editor. An empty pad has 80 writable lines. Once you type, it keeps 30 blank lines beneath your text. **Add sticky** colors the cursor’s row or the rows in a selection. Enter inside a sticky expands it. Backspace at the start of the following row removes its color and keeps the text. Five colors cycle and stay with the note when it syncs. Notes save on the phone as you type and sync through the paired PC. If two phones edit offline at the same time, both drafts are kept in the shared text.
 
 ## Gallery and inline playback
 

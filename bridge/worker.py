@@ -22,6 +22,7 @@ import recipes
 import provenance
 import image_models
 import gpu_handoff as gpu
+import opencode_agent as agent
 from model_gallery import Gallery
 from civitai_browser import Browser as CivitaiBrowser
 from civitai_requests import Deferred as CivitaiDeferred
@@ -82,6 +83,7 @@ PREVIEW_JOB = None
 PREVIEW_REV = 0
 PREVIEW_CHANGE = None
 SESSION = None
+AGENTS = None
 OWNED = adopt(DATA, ROOT)
 CLIENT_FILE = DATA / 'client_id.txt'
 if not CLIENT_FILE.exists():
@@ -449,6 +451,9 @@ async def chat_window(job=None):
                 HANDOFF_STAGE[job] = (f"Video paused at {saved['step']}/{saved['total']} · "+('chat using GPU' if released else 'releasing video memory')) if saved else 'Waiting for chat to release GPU'
                 update(job, current_node=HANDOFF_STAGE[job])
             if not released:
+                if (DATA/'opencode-gate.key').is_file() and not await agent.unload_inkling(SESSION):
+                    await asyncio.sleep(1)
+                    continue
                 released = await release_for_chat()
             state = gpu.chat_state(DATA)
             if released and state.get('active'):
@@ -503,8 +508,16 @@ def verify_checkpoint_output(path, settings):
 
 
 async def run_jobs():
-    global ACTIVE, PREVIEW, TRACKER
+    global ACTIVE, PREVIEW, TRACKER, AGENTS
+    if AGENTS is None:
+        AGENTS = agent.AgentQueue(DB, agent.Service(SESSION), DATA)
     while True:
+        if not AGENTS.recovered:
+            try:
+                await AGENTS.recover()
+            except (ValueError, OSError, aiohttp.ClientError, asyncio.TimeoutError):
+                # A missing optional client must never disable image generation.
+                AGENTS.recovered = True
         jobs = rows(f"SELECT * FROM jobs WHERE {LIVE_JOBS} ORDER BY rowid LIMIT 1")
         if not jobs:
             ACTIVE = None
@@ -515,7 +528,23 @@ async def run_jobs():
                 logging.exception('Idle GPU handoff will retry')
             await asyncio.sleep(1)
             continue
-        j = jobs[0]
+        j = AGENTS.choose(jobs[0])
+        if j['kind']=='agent':
+            ACTIVE, TRACKER = j['id'], None
+            publish_preview(None, None)
+            try:
+                if j['status'] == 'pending' and gpu.wants_chat(DATA):
+                    if not await chat_window(j['id']):
+                        continue
+                await AGENTS.run(j, release_for_chat)
+            except (OSError, aiohttp.ClientError, asyncio.TimeoutError, sqlite3.Error):
+                update(j['id'], current_node='Reconnecting to OpenCode · queue saved')
+                await asyncio.sleep(3)
+            except (ValueError, KeyError, TypeError) as e:
+                update(j['id'], status='error', error=str(e)[:300], current_node='OpenCode request failed')
+            finally:
+                ACTIVE = None
+            continue
         if PREVIEW_JOB != j['id']:
             publish_preview(j['id'], None)
         try:
@@ -539,6 +568,10 @@ async def run_jobs():
                     if not await chat_window(j['id']):
                         continue
             try:
+                if j['status']=='pending' and (DATA/'opencode-gate.key').is_file() and not await agent.unload_inkling(SESSION):
+                    update(j['id'], current_node='Waiting for Inkling to release memory')
+                    await asyncio.sleep(1)
+                    continue
                 update(j['id'], current_node='Checking ComfyUI · queue saved')
                 await ensure_comfy()
             except (ValueError,OSError,aiohttp.ClientError,asyncio.TimeoutError,subprocess.SubprocessError) as error:
@@ -759,6 +792,16 @@ async def cancel_submitted(batch):
 
 
 async def cancel_ids(ids):
+    # No renderer interrupt or watchdog recovery may target an OpenCode row.
+    agent_ids = {job for job in ids if DB.execute("SELECT 1 FROM jobs WHERE id=? AND kind='agent'", (job,)).fetchone()}
+    for job in agent_ids:
+        try:
+            await AGENTS.cancel(job)
+        except (OSError, aiohttp.ClientError, asyncio.TimeoutError):
+            update(job, status='cancelling', current_node='Waiting for OpenCode to confirm stop')
+    ids = ids-agent_ids
+    if not ids:
+        return
     async with COMFY_START_LOCK:
         await _cancel_ids(ids)
 
@@ -816,6 +859,18 @@ async def api(request):
     path = request.match_info.get('path', '')
     device=request.headers.get('X-Bridge-Device','legacy')
     if device!='legacy': device=str(uuid.UUID(device))
+    if path.startswith('agent/'):
+        if request.method!='POST':
+            raise web.HTTPMethodNotAllowed(request.method, ['POST'])
+        if not (DATA/'opencode-gate.key').is_file():
+            raise ValueError('Link OpenCode on this PC to enable Agent. See the ComfyBridge setup guide.')
+        try:
+            body=await request.json()
+            if not isinstance(body,dict):
+                raise ValueError('Expected an Agent request.')
+            return web.json_response(await AGENTS.api(path[6:],body,device))
+        except PermissionError:
+            raise web.HTTPForbidden()
     if path.startswith(('profile-blob/','profile-has/')):
         digest=path.split('/',1)[1]
         if not re.fullmatch('[0-9a-f]{64}',digest): raise ValueError('Invalid backup reference')
@@ -975,7 +1030,7 @@ async def api(request):
                     j['etaSeconds']=None
                 else:
                     j['progress'],j['current_node']=TRACKER.sample()
-        return web.json_response(dict(protocol=20,build='0.1.0-beta.146',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
+        return web.json_response(dict(protocol=20,build='0.1.0-beta.147',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
     if path.startswith('preview/'):
         job=str(uuid.UUID(path[8:]))
         after=int(request.query.get('after','-1'))
@@ -1181,6 +1236,9 @@ async def api(request):
         owner=rows('SELECT owner FROM jobs WHERE batch=? LIMIT 1',(batch,))
         if not owner or owner[0]['owner']!=device:raise web.HTTPForbidden()
         STOPPING.add(batch)
+        if rows("SELECT id FROM jobs WHERE batch=? AND kind='agent' AND "+LIVE_JOBS,(batch,)):
+            await cancel_ids({batch})
+            return web.json_response({'ok':True})
         DB.execute("UPDATE jobs SET status='cancelled' WHERE batch=? AND status='pending'", (batch,)); DB.commit()
         await cancel_submitted(batch)
         return web.json_response({'ok': True})
@@ -1188,11 +1246,14 @@ async def api(request):
 
 
 async def start(app):
-    global SESSION
+    global SESSION, AGENTS
     SESSION = aiohttp.ClientSession()
+    AGENTS = agent.AgentQueue(DB, agent.Service(SESSION), DATA)
     expire_archive(DB, ROOT)
     await asyncio.to_thread(MODEL_DOWNLOADS.recover)
     app['tasks'] = [asyncio.create_task(f()) for f in (run_jobs, websocket, idle_watch, model_watch, archive_watch)]
+    if (DATA/'opencode-gate.key').is_file():
+        app['tasks'].extend(asyncio.create_task(f()) for f in (AGENTS.mirror, AGENTS.service.events))
     app['tasks'].append(asyncio.create_task(asyncio.to_thread(CIVITAI_BROWSER.bank.bootstrap)))
     CIVITAI_BROWSER.social.start()
 

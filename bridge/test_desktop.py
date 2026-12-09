@@ -15,8 +15,8 @@ class DesktopFiles(unittest.TestCase):
                 path.parent.mkdir(parents=True,exist_ok=True)
                 path.write_bytes(b'test')
             media_id='3f59770998574a8c80c18ed7d02b5389'
-            db.execute('CREATE TABLE media(id,path,thumbnail)')
-            db.execute('INSERT INTO media VALUES(?,?,?)',(media_id,str(image),str(thumb)))
+            db.execute('CREATE TABLE media(id,path,thumbnail,archived INTEGER DEFAULT 0)')
+            db.execute('INSERT INTO media(id,path,thumbnail) VALUES(?,?,?)',(media_id,str(image),str(thumb)))
             self.assertEqual(desktop_file(db,root,root,dict(id=media_id))['path'],str(image.resolve()))
             self.assertEqual(desktop_file(db,root,root,dict(id=media_id,thumbnail=True))['path'],str(thumb.resolve()))
             with self.assertRaises(ValueError):

@@ -11,7 +11,7 @@ const path=require('node:path');
   await context.addInitScript(()=>{window.Native={configuration:()=>JSON.stringify({device:'one',paired:false}),notificationRoute:()=>'',appVersion:()=> '0.1.0-beta.117'};});
   const page=await context.newPage();await page.goto('https://bridge.test');await page.waitForSelector('#connect');
   assert.equal(await page.locator('#appVersion').textContent(),'Beta 117');
-  assert.deepEqual(await page.locator('#drawer nav button').allTextContents(),['◉Browse','▧Image','▷Video','▦Library','✎Notepad']);
+  assert.deepEqual(await page.locator('#drawer nav button').allTextContents(),['⌘Agent','◉Browse','▧Image','▷Video','▦Library']);
   assert.equal(await page.locator('#destinations').count(),0);
   await page.locator('[data-nav=browse]').click();
   assert.equal(await page.locator('#pageTitle').textContent(),'Browse');

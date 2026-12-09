@@ -21,8 +21,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("Comfy Bridge")]
 [assembly: System.Reflection.AssemblyDescription("Phone to ComfyUI bridge")]
 [assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.1.0.146")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-beta.146")]
+[assembly: System.Reflection.AssemblyFileVersion("0.1.0.147")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-beta.147")]
 
 partial class Bridge : ApplicationContext {
     static readonly string Home = AppDomain.CurrentDomain.BaseDirectory;
@@ -222,6 +222,10 @@ partial class Bridge : ApplicationContext {
             if(!path.StartsWith("/api/",StringComparison.Ordinal) || raw.Contains("..") || raw.Contains("\\")){await Reply(stream,404,"{}");return;}
             string device;Guid guid;bool identified=headers.TryGetValue("X-Bridge-Device",out device)&&Guid.TryParse(device,out guid);
             if(!identified)device=((IPEndPoint)client.Client.RemoteEndPoint).Address.ToString();
+            if(path.StartsWith("/api/agent/") && (first[0]!="POST" ||
+                    (path=="/api/agent/admit" ? encrypted||identified : !identified))){
+                await Reply(stream,403,"{}");return;
+            }
             if(path=="/api/browse-phone-key"){
                 // The existing bridge pairing bearer is the authorization boundary. This
                 // route is never forwarded to the worker or served on the HTTP listener.

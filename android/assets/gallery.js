@@ -325,6 +325,7 @@ function bridgeBack(){
  if($('#modal').open){$('#modalClose').click();return;}
  if(viewerOpen()){closeViewer();return;}
  if($('#drawer').classList.contains('open')){drawer(false);return;}
+ if(page==='agent'){Agent.sidebar(!Agent.isOpen());return;}
  if(!$('#presetMenu').hidden){$('#presetMenu').hidden=true;return;}
  if($('#batchMenu')?.hidden===false){setBatchMenu(false);return;}
  if(noteColumnOpen){setNoteColumn(false,true);return;}
@@ -341,13 +342,14 @@ document.addEventListener('pointerdown',e=>{
  const noteSwipe=note&&e.pointerType!=='mouse'&&note.selectionStart===note.selectionEnd;
  if(!e.isPrimary||e.button!==0||viewerClosing||(!noteSwipe&&e.target.closest('input,textarea,select,canvas,.loraSlider,.browseCarousel,.civitaiViewer,.feedCollectionShade,#carousel,.resultActions,#latestPanel .foldSummary,#chatGrab,[contenteditable]')))return;
  if(e.target.closest('.chatWords')&&window.getSelection()?.type==='Range')return;
- const type=$('#modal').open?'modal':viewerOpen()?'viewer':$('#drawer').classList.contains('open')?'closeDrawer':page==='library'&&archived?'archive':page==='browse'&&typeof CivitaiBrowser!=='undefined'&&CivitaiBrowser.canSwipeBack()?'browseBack':noteColumnOpen?'fromNotes':$('#noteColumn')?'generatorSwipe':'drawer';
+ const type=$('#modal').open?'modal':viewerOpen()?'viewer':$('#drawer').classList.contains('open')?'closeDrawer':page==='library'&&archived?'archive':page==='browse'&&typeof CivitaiBrowser!=='undefined'&&CivitaiBrowser.canSwipeBack()?'browseBack':noteColumnOpen?'fromNotes':$('#noteColumn')?'generatorSwipe':page==='agent'?(Agent.isOpen()?'agentStack':'agentOpen'):'drawer';
  if(type)drag={id:e.pointerId,type,x:e.clientX,y:e.clientY,t:performance.now(),dx:0,active:false,note:noteSwipe?note:null,queue:e.target.closest('.historyCard')};
 });
 document.addEventListener('pointermove',e=>{
  if(!drag||drag.id!==e.pointerId)return;
- const d=drag,closingDrawer=d.type==='closeDrawer';
- const travel=e.clientX-d.x,dy=e.clientY-d.y;
+ const d=drag,travel=e.clientX-d.x,dy=e.clientY-d.y;
+ if(d.type==='agentStack'&&Math.abs(travel)>=8)d.type=travel<0?'agentClose':'drawer';
+ const closingDrawer=d.type==='closeDrawer'||d.type==='agentClose';
  if(d.type==='generatorSwipe'&&Math.abs(travel)>=8)d.type=travel<0?'toNotes':'drawer';
  const dx=closingDrawer||d.type==='toNotes'?-travel:travel;
  if(!d.active){
@@ -367,12 +369,13 @@ document.addEventListener('pointermove',e=>{
  d.dx=Math.max(0,Math.min(dx,innerWidth));if(d.type==='viewer'){$('#viewer').style.transform='';$('#workspace').style.transform='translateX('+(-1+d.dx/innerWidth)*100+'%)';}
  if(d.type==='toNotes'||d.type==='fromNotes')document.body.style.setProperty('--note-offset',(d.type==='toNotes'?-d.dx:-innerWidth+d.dx)+'px');
  if(d.type==='browseBack')CivitaiBrowser.moveSwipeBack(d.dx);
- if(d.type==='drawer'||closingDrawer){
-  const panel=$('#drawer'),width=panel.offsetWidth,travel=Math.min(width,d.dx);
+ if(d.type==='drawer'||d.type==='agentOpen'||closingDrawer){
+  const isAgent=d.type.startsWith('agent'),panel=$(isAgent?'#agentDrawer':'#drawer'),width=panel.offsetWidth,travel=Math.min(width,d.dx);
+  const shade=$(isAgent?'#agentShade':'#shade');
   const visible=closingDrawer?width-travel:travel;
   panel.style.transform='translateX('+(visible-width)+'px)';
-  $('#shade').hidden=false;
-  $('#shade').style.opacity=visible/width;
+  shade.hidden=false;
+  shade.style.opacity=visible/width;
  }
 });
 function endDrag(e){
@@ -380,7 +383,11 @@ function endDrag(e){
  swallowUntil=performance.now()+320;
  const commit=e.type!=='pointercancel'&&(d.dx>Math.min(125,innerWidth*.30)||(d.dx>35&&d.dx/Math.max(1,performance.now()-d.t)>.42));
  document.body.classList.remove('dragging');
- if(d.type==='drawer'||d.type==='closeDrawer'){
+ if(d.type==='agentOpen'||d.type==='agentClose'){
+  $('#agentDrawer').style.transform='';$('#agentShade').style.opacity='';
+  Agent.sidebar(d.type==='agentClose'?!commit:commit);
+ }
+ else if(d.type==='drawer'||d.type==='closeDrawer'){
   $('#drawer').style.transform='';
   $('#shade').style.opacity='';
   drawer(d.type==='closeDrawer'?!commit:commit);

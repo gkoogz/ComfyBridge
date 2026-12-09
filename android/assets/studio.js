@@ -104,6 +104,7 @@ function queueTiming(){
 }
 setInterval(()=>{if(!document.hidden&&($('#generatorQueue')||dashboardVisible()))updateTimers();},1000);
 function queuePlaceholder(job,withPreview){
+ if(job.kind==='agent')return '<span class="jobThumb agentThumb" aria-label="Agent">⌘</span>';
  const preview=withPreview&&frames.get(job.id)?.url;
  return '<span class="jobThumb">'+(job.kind==='video'?'▷':'▧')+(withPreview?
   '<img class="queuePreview" data-frame-job="'+esc(job.id)+'" '+(preview?'src="'+esc(preview)+'"':'hidden')+' alt="Live generation preview">':'')+'</span>';
@@ -180,14 +181,14 @@ function renderQueue(box=$('#queueList')){
   return '<div class="queueJob">'+(j.media?'<button class="jobThumb" data-output="'+j.media+'" aria-label="Open result in Library">'+(cover?'<img src="'+cover+'" loading="lazy" alt="">':'▦')+'</button>':queuePlaceholder(j,active&&j.id===frameId))+
    '<div class="jobInfo"><b>'+esc(j.kind)+' <small>'+new Date(j.created*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'</small></b><small>'+esc(active?j.status:'Finished')+' <span class="jobElapsed" data-clock="'+j.id+'"></span></small></div>'+
    (active?'<i class="spinner jobSpinner" aria-hidden="true"></i>':'')+
-   (active&&(window.Desktop||j.owner===info().device)?'<button data-cancel="'+j.batch+'">Cancel batch</button>':'<small class="outcome '+esc(j.status)+'">'+esc(label)+'</small>')+
+   (active&&(window.Desktop||j.owner===info().device)?'<button data-cancel="'+j.batch+'" data-kind="'+esc(j.kind)+'">'+(j.kind==='agent'?'Cancel':'Cancel batch')+'</button>':'<small class="outcome '+esc(j.status)+'">'+esc(label)+'</small>')+
    (j.checkpointAvailable?'<button data-resume-checkpoint="'+j.id+'">Resume saved video</button>':'')+
-   '<button class="jobRecall" data-replay="'+j.id+'" aria-label="Load this generation in the editor">↗</button></div>';
+   (j.kind==='agent'?'<button class="jobRecall" data-session-job="'+j.id+'" aria-label="Open Agent session">↗</button>':'<button class="jobRecall" data-replay="'+j.id+'" aria-label="Load this generation in the editor">↗</button>')+'</div>';
  }).join('')+(items.length||local.length?'':'<small>No generations in the last 24 hours.</small>');
  rows.scrollTop=scroll;
  $('.historyCard',box).refreshFoldSummary?.();
  if(frameId)paintFrame(frameId);
- $$('[data-cancel]',box).forEach(b=>b.onclick=()=>stopBatch(b.dataset.cancel));
+ $$('[data-cancel]',box).forEach(b=>b.onclick=()=>stopBatch(b.dataset.cancel,b.dataset.kind));
  $$('[data-resume-checkpoint]',box).forEach(b=>b.onclick=async()=>{
   b.disabled=true;try{await api('resume-checkpoint/'+b.dataset.resumeCheckpoint,{});toast('Resuming the saved video.');}
   catch(e){toast(e.message);}finally{b.disabled=false;}
@@ -200,6 +201,7 @@ function renderQueue(box=$('#queueList')){
   const tile=$('.libraryitem[data-media="'+item.id+'"]');
   if(tile){tile.scrollIntoView({block:'center'});tile.click();}else openMedia(item);
  });
+ $$('[data-session-job]',box).forEach(b=>b.onclick=()=>Agent.openJob(b.dataset.sessionJob));
  $$('[data-replay]',box).forEach(b=>b.onclick=()=>restoreGeneration(b.dataset.replay,b));
  updateTimers();
 }
@@ -256,7 +258,7 @@ function queueProgress(){
  const job=pending.find(j=>j.id===active)||pending[0];
  const running=!!job&&job.id===active;
  const pct=running?Math.max(0,Math.min(99,Math.round(job.progress*100))):0;
- const label=job?'Queue '+(job.queuePosition??job.ordinal)+'/'+(job.queueTotal??job.total)+' · '+(running?pct+'%':'Queued')+
+ const label=job?'Queue '+(job.queuePosition??job.ordinal)+'/'+(job.queueTotal??job.total)+' · '+(running?job.kind==='agent'?'Agent':pct+'%':'Queued')+
   (queueProtocol>=17||rollingStopAll?' · ETA '+etaText(job.etaSeconds):''):'Queue empty';
  return {pending,job,running,pct,label};
 }
@@ -272,7 +274,7 @@ function updateBridgeActivity(error=false){
  $('span',bar).textContent=!connected?'Disconnected':error?'Queue status unavailable':!ready?'Checking queue…':label;
  const mine=!!(ready&&job&&(window.Desktop||job.owner===info().device));
  $('#bridgeStage').textContent=ready&&job?
-  [job.kind,job.current_node||(running?'Preparing workflow':'Waiting in queue'),mine?'':'Other phone'].filter(Boolean).join(' · '):'';
+  [job.kind,job.current_node||(running?'Preparing workflow':'Waiting in queue'),mine?'':job.kind==='agent'?'OpenCode':'Other phone'].filter(Boolean).join(' · '):'';
  const controls=$('#bridgeCommands');
  // A gesture started on a finished job must not click its successor's controls.
  const key=ready&&job?job.id:'';
@@ -281,6 +283,7 @@ function updateBridgeActivity(error=false){
   for(const button of controls.children)button.onclick=()=>runBridgeCommand(button.dataset.action,job);
  }
  const stop=$('[data-action=stop]',controls),skip=$('[data-action=skip]',controls);
+ stop.textContent=job?.kind==='agent'?'Stop Agent':'Stop batch';
  stop.disabled=!mine||!!bridgeCommand;
  const all=$('[data-action=all]',controls);
  all.disabled=!ready||!job||queueProtocol<17&&!rollingStopAll||!!bridgeCommand;
@@ -305,7 +308,7 @@ async function runBridgeCommand(action,job){
    await api(route,{id:job.id});toast('Skipping this '+job.kind);
   }
   else if(action==='all'){await api(queueProtocol>=17?'stop-all':'studio/stop-all',{});toast('Stopping all batches');}
-  else{await api('stop',{batch:job.batch});toast('Stopping this batch');}
+  else{await api('stop',{batch:job.batch});toast(job.kind==='agent'?'Stopping Agent':'Stopping this batch');}
   await poll();
  }catch(e){toast(e.message);}
  finally{bridgeCommand=null;updateBridgeActivity();}

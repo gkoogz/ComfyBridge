@@ -22,7 +22,7 @@ if(window.Desktop){
 async function initDesktop(){
  if(!window.Desktop)return;
  const powerIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6.4 5.5a9 9 0 1 0 11.2 0"/></svg>';
- page=localStorage.getItem('desktopPage')||'image';if(!['browse','image','video','library','notepad'].includes(page))page='image';
+ page=localStorage.getItem('desktopPage')||'image';if(!['browse','image','video','library','agent'].includes(page))page='image';
  const title=document.createElement('div');title.id='desktopTitle';
  title.innerHTML='<strong>ComfyBridge <small>DESKTOP STUDIO</small></strong><div><button data-window="collapse" title="Collapse to tray panel" aria-label="Collapse to tray panel">↘</button><button data-window="hide" title="Hide to tray" aria-label="Hide to tray">–</button><button data-window="hide" class="desktopClose" title="Hide to tray" aria-label="Hide to tray">×</button></div>';
  document.body.prepend(title);
@@ -157,12 +157,12 @@ function initDesktopSidebar(){
   toggle.title=open?'Hide bridge panel':'Show bridge panel';toggle.setAttribute('aria-label',toggle.title);
  }
  setOpen(false);toggle.onclick=()=>setOpen(!panel.classList.contains('open'));
- shade.onclick=()=>{setOpen(false);toggle.focus();};
- panel.querySelector('nav').addEventListener('click',e=>{if(e.target.closest('[data-nav]'))setOpen(false);});
- narrow.addEventListener('change',()=>setOpen(false));
+ shade.onclick=()=>{if(page==='agent'){drawer(false);return;}setOpen(false);toggle.focus();};
+ panel.querySelector('nav').addEventListener('click',e=>{if(page!=='agent'&&e.target.closest('[data-nav]'))setOpen(false);});
+ narrow.addEventListener('change',()=>{if(page!=='agent')setOpen(false);});
  document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&panel.classList.contains('open')&&!document.querySelector('dialog[open],.civitaiViewer')){
-   e.preventDefault();e.stopImmediatePropagation();setOpen(false);toggle.focus();
+   e.preventDefault();e.stopImmediatePropagation();if(page==='agent'){drawer(false);return;}setOpen(false);toggle.focus();
   }
  },true);
 }

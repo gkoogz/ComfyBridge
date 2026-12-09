@@ -2,7 +2,7 @@
     App = @(
         'ComfyBridge.exe', 'Microsoft.Web.WebView2.Core.dll',
         'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'WebView2-LICENSE.txt',
-        'worker.py', 'workflows.py', 'extension.py', 'handoff.py', 'cancel_recovery.py',
+        'worker.py', 'opencode_agent.py', 'opencode-gate.mjs', 'link_opencode.py', 'workflows.py', 'extension.py', 'handoff.py', 'cancel_recovery.py',
         'gpu_handoff.py', 'media_index.py', 'progress.py', 'queue_progress.py', 'queue_eta.py',
         'studio.py', 'recipes.py', 'provenance.py', 'chat.py', 'quick_edit.py', 'model_library.py',
         'model_gallery.py', 'model_downloads.py', 'civitai_browser.py', 'feed_bank.py',

@@ -36,7 +36,7 @@ class QueueEta:
         samples=[]
         for row in db.execute("""SELECT j.kind,j.settings,t.ended-t.started AS seconds
             FROM jobs j JOIN job_times t ON t.job=j.id
-            WHERE j.status='complete' AND t.observed=0 AND t.ended>t.started
+            WHERE j.kind!='agent' AND j.status='complete' AND t.observed=0 AND t.ended>t.started
             ORDER BY t.ended DESC LIMIT 120"""):
             try:
                 settings=json.loads(row['settings'])
@@ -45,6 +45,9 @@ class QueueEta:
                 continue
         expected={}
         for job in live:
+            if job['kind']=='agent':
+                expected[job['id']]=None
+                continue
             settings=json.loads(job['settings'])
             signature=profile(job['kind'],settings)
             size=work_size(job['kind'],settings)

@@ -145,6 +145,8 @@ def replay(db, root, job):
     row=db.execute("SELECT kind,settings FROM jobs WHERE id=?",(str(uuid.UUID(job)),)).fetchone()
     if row is None:
         raise ValueError('Generation no longer exists.')
+    if row['kind']=='agent':
+        raise ValueError('Open this session in Agent.')
     settings=json.loads(row['settings'])
     if not settings.get('recipeVersion') and db.execute("SELECT 1 FROM sqlite_master WHERE name='legacy_sources'").fetchone():
         saved=db.execute('SELECT sources FROM legacy_sources WHERE job=?',(job,)).fetchone()

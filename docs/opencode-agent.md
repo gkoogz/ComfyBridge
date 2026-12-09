@@ -1,0 +1,43 @@
+# Agent with OpenCode
+
+Agent is a second client for the Windows OpenCode service. The desktop app, native OpenCode mobile client and ComfyBridge share the PC's sessions and scheduled prompts. The phone needs a connection to its paired PC. The PC continues accepted work after a phone disconnects.
+
+## Link a PC once
+
+**Only link a PC when you trust every paired device with OpenCode access.** A paired device can read sessions and tool output, submit prompts, respond to permission requests and schedule work with the Windows user's OpenCode permissions. Review the tools and permissions configured in OpenCode first.
+
+1. Start OpenCode Desktop on Windows and make sure a session works. This integration targets the local 2.x service, tested with 2.4.6. It expects a local password-protected service and a JSON configuration at `~/.config/opencode/opencode.json`.
+2. Install ComfyBridge Beta 147 or later on the PC. In PowerShell, run the following command using the Python executable from your ComfyUI environment.
+
+```powershell
+& 'E:\ComfyUI-Zluda\venv\Scripts\python.exe' "$env:LOCALAPPDATA\ComfyBridge\app\link_opencode.py" --enable
+```
+
+3. The helper backs up changed OpenCode settings to the private ComfyBridge data folder and appends a local plugin. It keeps existing plugins in order. If Agent reports an inactive gate, reopen OpenCode after current work finishes. Keep the ComfyBridge server on for joint scheduling.
+4. On Android, install the matching APK and use normal ComfyBridge pairing. No second remote port or OpenCode password goes to the phone. Windows updates refresh the local plugin for linked installations only.
+
+To disable Agent, let accepted jobs finish and rerun the command with `--unlink`. This removes the link key and the ComfyBridge plugin entry. The native sessions, native remote connection and other plugins remain in place.
+
+## Use Agent
+
+- Choose **Agent** above Browse. Tap a session or use **New session** to choose a PC folder. Search, page through older conversations, or open **Archived**. Use the session menu to rename, archive or restore a conversation.
+- Swipe right to show OpenCode sessions. Swipe right again to bring the ComfyBridge menu and PC Queue over that drawer. Swipe left to dismiss one layer. On a wide PC, sessions sit beside the conversation. The queue count also opens PC Queue.
+- Send a message, see live replies, expand tool steps, answer requests and queue follow-ups. Open **Automations** for existing schedules or to schedule a prompt in the selected session. OpenCode manages the timers. New prompts support a one-time instant, a repeat interval or a cron expression.
+- The context ring shows the last reported model step's token count against that model's configured window. Tap the ring for exact numbers. Live tok/s uses an approximate ten-second text, tool and reasoning event rate. At rest, the meter uses reported output tokens and step timings when available. The original meter stays installed in OpenCode.
+- Notes remain in **Image** and **Video**. Swipe left from the editor or use the right caret by the prompt controls.
+
+## Scheduling and recovery
+
+The worker stores an Agent receipt alongside image and video jobs in the same SQLite queue. A bridge turn reaches the native service at dispatch. A pending bridge message appears in ComfyBridge until dispatch. OpenCode owns the conversation from that point. A stable message ID makes retries safe after a lost acknowledgement. The worker clears the queued prompt copy after delivery, retaining the session link and request digest.
+
+The admission plugin waits before model resolution and model requests. Native sessions also appear in PC Queue. The existing Inkling queue still orders related sessions on this PC. Child tools and background jobs retain the same turn until the session family is quiet. If OpenCode has already assigned its next slot, the worker honors that owner to avoid waiting on two different sessions. A running render keeps its turn. PC Queue can reopen an Agent session or cancel its work. A phone can cancel its own queued turns individually. The desktop can stop jobs from any client.
+
+The renderer is asked to release idle model memory before Agent starts. For this PC's OpenCode-Inkling router the worker unloads resident Inkling models before starting a render. Other provider installations manage their own model lifetimes. The bridge coordinates work through its queue and the linked OpenCode service. Direct submissions from unrelated clients to ComfyUI or other inference servers are outside this scheduling boundary.
+
+The gate calls the local worker or asks the tray to wake it. Repeated connection refusals from both allow standalone native OpenCode use with ComfyBridge closed. A timeout by itself never grants admission. On startup the worker checks active native sessions and resumes saved work. Keep the PC online for new mobile submissions.
+
+## Client scope
+
+The shared interface covers text, session history, tool steps, permissions, basic forms, model and agent selection, and automation controls. OpenCode Desktop remains available for advanced forms, file attachments, editor integration and plugin management. ComfyBridge shows attachment names and bounds large tool previews. It does not copy the native database or expose a general OpenCode proxy. Only approved fields are forwarded, and changed messages are sent incrementally while a conversation is open.
+
+For regression tests run `test_agent.py` and `test_bridge.py` from the bridge test suite, plus `node tests/agent.cjs` and `node tests/agent-gate.cjs`. The browser suite uses synthetic sessions. The worker suite simulates image and video processing.

@@ -16,7 +16,7 @@ class StudioTests(unittest.TestCase):
         self.db.executescript("""
             CREATE TABLE jobs(id TEXT PRIMARY KEY,kind TEXT,batch TEXT,owner TEXT,
                               created REAL,status TEXT,settings TEXT);
-            CREATE TABLE media(id TEXT PRIMARY KEY,job TEXT,created REAL);
+            CREATE TABLE media(id TEXT PRIMARY KEY,job TEXT,created REAL,archived INTEGER DEFAULT 0);
         """)
         prepare(self.db)
         self.job=str(uuid.uuid4())

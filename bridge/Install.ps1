@@ -46,6 +46,28 @@ using Microsoft.Win32.SafeHandles;
 public static class BridgeInstallPath {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
     static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint length, uint flags);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern SafeProcessHandle OpenProcess(int access, bool inherit, int pid);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern bool QueryFullProcessImageName(SafeProcessHandle process, int flags, StringBuilder exe, ref int length);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool TerminateProcess(SafeProcessHandle handle, uint code);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern uint WaitForSingleObject(SafeProcessHandle handle, uint timeout);
+    // Keep one handle across identity check and exit. The tray launched at
+    // sign-in may permit limited query but deny .NET access to its modules.
+    public static void StopInstalledTray(int pid, string exe) {
+        const int limitedQuery=0x1000, terminate=1, synchronize=0x100000;
+        using (var handle=OpenProcess(limitedQuery|terminate|synchronize,false,pid)) {
+            int length=32768;
+            var result=new StringBuilder(length);
+            if(handle.IsInvalid||!QueryFullProcessImageName(handle,0,result,ref length))throw new IOException("Cannot identify the active ComfyBridge process.");
+            if(!String.Equals(Resolve(result.ToString()),Resolve(exe),StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Close the other ComfyBridge installation in this Windows session before running Setup.");
+            if(!TerminateProcess(handle,0)||WaitForSingleObject(handle,15000)!=0)
+                throw new IOException("Could not close the installed ComfyBridge tray.");
+        }
+    }
     public static string Resolve(string path) {
         using (var stream=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
             var result=new StringBuilder(32768);
@@ -71,13 +93,9 @@ try {
     }
     $here = (Get-Process -Id $PID).SessionId
     foreach ($old in Get-Process -Name ComfyBridge -ErrorAction SilentlyContinue | Where-Object SessionId -EQ $here) {
-        if (-not $old.Path) { exit 23 }
-        if ((Test-Path -LiteralPath $exe) -and [BridgeInstallPath]::Resolve($old.Path) -eq [BridgeInstallPath]::Resolve($exe)) {
-            if ($WaitForTray) { throw 'ComfyBridge restarted before Setup could apply the update.' }
-            Stop-Process -Id $old.Id -ErrorAction Stop
-            $old.WaitForExit()
-            $restart = $true
-        } else { throw 'Close the other ComfyBridge installation in this Windows session before running Setup.' }
+        if ($WaitForTray) { throw 'ComfyBridge restarted before Setup could apply the update.' }
+        [BridgeInstallPath]::StopInstalledTray($old.Id,$exe)
+        $restart = $true
     }
 
     $chat = Join-Path $target 'chat.py'
@@ -127,6 +145,11 @@ try {
         if ($started.WaitForExit(1500)) {
             $restart = $hasConfig
             throw 'ComfyBridge exited during startup.'
+        }
+        # A fresh install never enrolls an OpenCode account implicitly.
+        if (Test-Path -LiteralPath (Join-Path $data 'opencode-gate.key')) {
+            & $python (Join-Path $target 'link_opencode.py') --refresh
+            if ($LASTEXITCODE) { Write-Warning 'OpenCode integration needs to be linked again.' }
         }
         'ComfyBridge is installed and running.'
     } catch {

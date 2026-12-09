@@ -130,6 +130,39 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.02)
         self.fail(w.rows('SELECT status,error FROM jobs'))
 
+    async def test_image_agent_video_share_one_worker(self):
+        from unittest.mock import AsyncMock, patch
+        service = w.agent.Service(None, w.DATA/'no-real-service')
+        service.connect = AsyncMock(return_value={})
+        service.running = AsyncMock(return_value=False)
+        async def opencode(path, body=None):
+            if path.endswith('/prompt'):
+                self.calls.append(('agent', body))
+            if path.endswith('/inbox'):
+                return []
+            return {'outcome':'succeeded'}
+        service.call = AsyncMock(side_effect=opencode)
+        queue = w.agent.AgentQueue(w.DB, service, w.DATA)
+        release = AsyncMock(side_effect=[False, True])
+        with patch.object(w, 'AGENTS', queue), patch.object(w, 'release_for_chat', release):
+            _, image = await self.submit()
+            body = dict(session='ses_mixed', text='Review the layout', id=str(uuid.uuid4()))
+            await queue.submit(body, 'phone')
+            video = dict(copy.deepcopy(w.CATALOG['defaults']['video']), upload=None,
+                         width=512, height=768, sound=False, positive='A blue ceramic sphere')
+            w.CATALOG['loras'].extend(l['name'] for l in video['loras'])
+            response, movie = await self.request('generate', dict(kind='video', count=1, settings=video,
+                                                                 requestId=str(uuid.uuid4())))
+            self.assertEqual(response.status, 200, movie)
+            self.runner = asyncio.create_task(w.run_jobs())
+            await self.wait_recovered(3)
+            self.assertEqual(release.await_count, 2)
+            self.assertEqual([data.get('prompt_id', data.get('text')) for path, data in self.calls
+                              if path in ('/prompt', 'agent')], [image['ids'][0], body['text'], movie['ids'][0]])
+            self.assertEqual(len(w.rows('SELECT * FROM media')), 2)
+            self.assertEqual((await queue.submit(body, 'phone'))['status'], 'complete')
+            self.assertFalse(queue.live())
+
     async def test_unclean_exit_restarts_saved_jobs_without_changing_inputs(self):
         await self.submit(4)
         original=w.rows('SELECT id,settings,batch,owner,ordinal FROM jobs ORDER BY rowid')
