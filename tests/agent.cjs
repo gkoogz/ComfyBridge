@@ -9,7 +9,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4500);
    await p.route('https://bridge.test/**',r=>r.fulfill({path:path.join(__dirname,'../android/assets',new URL(r.request().url()).pathname.slice(1)||'index.html')}));
    await p.addInitScript(d=>{
-    const config={paired:false,device:'pc',version:'0.1.0-beta.152'};
+    const config={paired:false,device:'pc',version:'0.1.0-beta.153'};
     if(!d){window.Native={configuration:()=>JSON.stringify(config),notificationRoute:()=>''};return;}
     window.Desktop=true;window.desktopConfiguration=config;
     const callbacks=[];window.chrome??={};window.chrome.webview={addEventListener:(n,cb)=>callbacks.push(cb),postMessage:m=>{
@@ -97,7 +97,8 @@ const assert=require('node:assert/strict'),path=require('node:path');
     };
     Agent.connection(true);
    });
-   await p.waitForSelector('#agentStop');await p.waitForTimeout(650);
+   await p.waitForSelector('#agentStop');
+   await p.waitForFunction(()=>document.querySelector('.toolOutputs section:last-child pre')?.textContent==='last');
    assert.equal(await p.locator('.toolRun > summary').first().textContent(),'execute × 4');
    assert.equal(await p.locator('.toolRun').count(),1);
    assert.equal(await p.locator('.toolRun details').count(),0);
@@ -118,6 +119,45 @@ const assert=require('node:assert/strict'),path=require('node:path');
     await p.click('#agentFloat button[value='+delivery+']');
     await p.waitForFunction(d=>turns.at(-1).delivery===d,delivery);
    }
+   // New snapshots arrive before playback has consumed the preceding one.
+   await p.evaluate(()=>{
+    const base=api;
+    window.burst={id:'msg_burst',type:'assistant',parts:[{type:'text',text:'Streaming '.repeat(26)}]};
+    api=async(route,b)=>{
+     const v=await base(route,b);
+     if(route==='agent/view')v.messages=[structuredClone(burst)];
+     return v;
+    };
+    Agent.connection(true);
+   });
+   const prose='[data-mid=msg_burst] .agentProse';
+   await p.waitForSelector(prose);
+   const original=await p.locator(prose).elementHandle();
+   const count=await original.evaluate(n=>n.textContent.length);assert(count>0&&count<260);
+   await p.evaluate(()=>{burst.parts[0].text+='more '.repeat(64)+'done';Agent.connection(true);});
+   await p.waitForTimeout(200);
+   assert(await original.evaluate((n,len)=>n.isConnected&&n.textContent.length>len&&n.textContent.length<584,count));
+   await p.waitForFunction(()=>document.querySelector('[data-mid=msg_burst] .agentProse')?.textContent.includes('done'),null,{timeout:6000});
+   const result=await p.evaluate(async()=>{
+    const start=performance.now();
+    const output='0123456789'.repeat(1100);
+    burst.parts.push({type:'tool',name:'shell',input:'echo',output,status:'completed'});
+    Agent.connection(true);
+    let card,previous=0,frames=0,stable=true;
+    while(performance.now()-start<6200){
+     await new Promise(requestAnimationFrame);
+     const node=document.querySelector('[data-mid=msg_burst] .agentTool pre');
+     if(!node)continue;
+     card??=node;
+     stable&&=card===node&&node.textContent.length>=previous;
+     if(node.textContent.length>previous)frames++;
+     previous=node.textContent.length;
+     if(node.textContent==='echo\n'+output)break;
+    }
+    return {frames,stable,previous,ms:Math.round(performance.now()-start)};
+   });
+   console.log('Large tool output',result);
+   assert(result.stable&&result.frames>10&&result.previous===11005&&result.ms<6000);
    await p.click('#agentQueue');await p.click('[data-nav=image]');await p.waitForSelector('#noteColumn',{state:'attached'});
    assert(await p.evaluate(()=>!Agent.isOpen()&&!$('#workspace').inert));
    assert.deepEqual(errors,[]);await p.close();console.log(desktop?'Desktop Agent passed':'Touch Agent passed');

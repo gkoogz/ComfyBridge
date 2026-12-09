@@ -185,18 +185,18 @@ body[data-page=agent] #workspace>header{container-type:inline-size}
 .toolOutputs section{border-top:1px solid #243137;padding:8px 12px;background:#101619}
 .toolOutputs small{display:block;font:500 11px/16px system-ui;color:var(--muted)}
 .toolOutputs pre{padding:0;margin:4px 0 0;font:12px/1.45 Consolas,monospace}
-.stepIn{animation:stepUp .19s ease-out}
+.stepIn{animation:stepUp .36s cubic-bezier(.2,.75,.22,1) backwards}
 .stepDone,.settle{animation:finishGlow .3s ease-out}
 .settle pre{animation:stowStep .3s forwards}
-@keyframes stepUp{from{opacity:0;transform:translateY(7px)}}
+@keyframes stepUp{from{opacity:0;transform:translateY(17px) scale(.992)}65%{opacity:1}}
 @keyframes finishGlow{from{background:#1b342d}}
-@keyframes stowStep{to{max-height:0;padding-block:0;opacity:0}}
+@keyframes stowStep{from{max-height:var(--outHeight)}to{max-height:0;padding-block:0;opacity:0}}
 @media(prefers-reduced-motion:reduce){
- .stepIn{animation:stepFade .16s ease-out}
+ .stepIn{animation:stepFade .22s ease-out}
  .settle pre{animation:none}
  .agentWorking{animation-duration:4s}
 }
-@keyframes stepFade{from{opacity:.65}}
+@keyframes stepFade{from{opacity:.45;transform:translateY(4px)}}
 .desktop #desktopSetup{flex:none;width:36px;height:36px;min-height:36px;padding:0;margin-left:auto;display:grid;place-items:center}
 .agentThread #agentSubmit:not([hidden]){display:grid;place-items:center}
 #desktopSetup svg,#agentSubmit svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
