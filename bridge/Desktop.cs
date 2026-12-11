@@ -184,6 +184,7 @@ partial class Bridge {
             case "copy":if(addressBox.Items.Contains(Convert.ToString(args["address"])))Clipboard.SetText(Convert.ToString(args["address"]));result=true;break;
             case "copyText":{string text=Convert.ToString(args["text"]);if(text.Length>1000000)throw new IOException("Text is too long to copy.");if(text.Length>0)Clipboard.SetText(text);result=true;break;}
             case "openListing":case "openProfile":Process.Start(new ProcessStartInfo(ExternalListing(Convert.ToString(args["url"]))){UseShellExecute=true});result=true;break;
+            case "minimize":monitor.WindowState=FormWindowState.Minimized;result=true;break;
             case "collapse":CollapseDesktop();return;
             case "hide":HidePanel();return;
             case "quit":HidePanel();return; // Legacy desktop assets: X also hides.
