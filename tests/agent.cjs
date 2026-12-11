@@ -9,7 +9,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4500);
    await p.route('https://bridge.test/**',r=>r.fulfill({path:path.join(__dirname,'../android/assets',new URL(r.request().url()).pathname.slice(1)||'index.html')}));
    await p.addInitScript(d=>{
-    const config={paired:false,device:'pc',version:'0.1.0-beta.156'};
+    const config={paired:false,device:'pc',version:'0.1.0-beta.157'};
     if(!d){window.Native={configuration:()=>JSON.stringify(config),notificationRoute:()=>''};return;}
     window.Desktop=true;window.desktopConfiguration=config;
     const callbacks=[];window.chrome??={};window.chrome.webview={addEventListener:(n,cb)=>callbacks.push(cb),postMessage:m=>{
@@ -40,6 +40,19 @@ const assert=require('node:assert/strict'),path=require('node:path');
    assert(await p.locator('#drawer').evaluate(d=>!d.classList.contains('open')));
    assert(await p.locator('[data-agent-session=ses_first] .scheduleClock').isVisible());
    await p.click('[data-agent-session=ses_first]');await p.waitForSelector('.agentTool');
+   if(desktop){
+    await p.evaluate(()=>{
+     const original=api, gate=new Promise(r=>window.resumeAgent=r);window.slowLists=0;
+     api=async(path,body)=>{if(path==='agent/sessions'||path==='agent/view'){if(path==='agent/sessions')slowLists++;await gate;}return original(path,body);};
+     Agent.leave();connected=false;Agent.render();
+    });
+    assert((await p.locator('#agentStream').innerText()).includes('Check the layout'));
+    assert((await p.locator('#agentError').innerText()).includes('local ComfyBridge'));
+    await p.evaluate(()=>{connected=true;Agent.connection(true);Agent.connection(true);});
+    assert.equal(await p.evaluate(()=>slowLists),1);
+    await p.evaluate(()=>resumeAgent());
+    await p.waitForFunction(()=>document.querySelector('#agentContext span').textContent==='100k');
+   }
    for(const [router,state] of [['starting','checking'],['auth failed','offline'],['ready','ready']]){
     await p.evaluate(router=>Agent.health({service:'ready',router}),router);
     assert.equal(await p.locator('#statusDot').getAttribute('data-health'),state);

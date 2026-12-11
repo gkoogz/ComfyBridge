@@ -103,7 +103,7 @@ async function initDesktop(){
  $('#desktopCopy').onclick=()=>command('copy',{address:$('#desktopAddress').value});
  if(window.desktopPreload){
   // Show cached editor state without starting the bridge, polling feeds or fetching media.
-  if(page==='image'||page==='video')render();
+  if(page==='image'||page==='video'||page==='agent')render();
   await desktopCall('studioReady');
   document.addEventListener('visibilitychange',()=>{
    if(document.hidden)document.querySelectorAll('video,audio').forEach(media=>media.pause());

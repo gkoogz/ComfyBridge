@@ -7,7 +7,36 @@ const Agent=(()=>{
  const rpc=(action,data={})=>api('agent/'+action,data);
  const opened=()=>$('#agentDrawer').classList.contains('open');
  const short=n=>n>=1000?(n/1000).toFixed(n>=10000?0:1)+'k':String(n);
- let clock, failures=0;
+ let clock, failures=0, listFlight=null, viewFlight=null, localPreview=null;
+ const cacheKey=()=> 'agentDesktopPreview:'+hostID();
+ function saveLocalView(data){
+  if(!window.Desktop||!Array.isArray(data.messages)||data.session.time?.archived)return;
+  if(!data.reset&&!data.messages.length&&localPreview?.session.id===sid&&localPreview.session.title===data.session.title)return;
+  const previous=localPreview?.session.id===sid&&!data.reset?localPreview.messages:[];
+  const merged=new Map([...previous,...data.messages].map(m=>[m.id,m]));
+  const messages=[];
+  let size=0;
+  for(const m of [...merged.values()].reverse()){
+   size+=JSON.stringify(m).length;
+   if(size>300000||messages.length>=24)break;
+   messages.unshift(m);
+  }
+  localPreview={session:data.session,messages};
+  try{localStorage.setItem(cacheKey(),JSON.stringify(localPreview));}catch{}
+ }
+ function restoreLocalView(){
+  if(!window.Desktop)return;
+  try{
+   if(!localPreview)localPreview=JSON.parse(localStorage.getItem(cacheKey())||'null');
+   if(!list.length&&!archived&&!search)list=JSON.parse(localStorage.getItem(cacheKey()+':list')||'[]');
+   if(archived||!localPreview?.session?.id||sid&&sid!==localPreview.session.id)return;
+   sid=localPreview.session.id;last=null;
+   $('#agentTitle').textContent=metaText(localPreview.session);
+   paintMessages({reset:true,messages:localPreview.messages});
+   $('#agentStatus').textContent='Refreshing saved conversation…';
+  }catch{localPreview=null;}
+ }
+
  const drafts=new Map(),receipts=new Map();
  let list=[],config={},sid='',last=null,archived=false,search='',cursor=null,older=null;
  let generation=0,listSeq=0,viewSeq=0,nextList=0,timer,working=false,scope='',revision='',known={};
@@ -70,7 +99,7 @@ const Agent=(()=>{
   if(ok&&scope!==hostID()){leave();render();sidebar(true);return;}
   if(ok){nextList=0;wake();}else{
    generation++;viewSeq++;listSeq++;clearTimeout(timer);
-   problem('Connect to the PC to use OpenCode.');
+   problem(window.Desktop?'Waiting for the local ComfyBridge server…':'Connect to the PC to use OpenCode.');
   }
   buttons();
  }
@@ -89,25 +118,31 @@ const Agent=(()=>{
    return `<div class="sessionRow"><button data-agent-session="${esc(s.id)}" class="${s.id===sid?'chosen':''}" aria-current="${s.id===sid}">
      <span><strong>${esc(metaText(s))}</strong></span>${config.scheduled?.includes(s.id)?'<i class="scheduleClock" title="Scheduled" aria-label="Scheduled"></i>':''}
      <small>${busy?job?.status==='pending'?'Queued':'<i class="spinner"></i>':when(s.time.updated)}</small></button><button class="boxSession" data-box="${esc(s.id)}" aria-label="${archived?'Restore':'Archive'} session" ${busy?'disabled':''}><svg viewBox="0 0 24 24"><path d="M3 4h18v4H3zM5 8v12h14V8M9 12h6"/>${archived?'<path d="m9 17 3-3 3 3"/>':''}</svg></button></div>`;
-  }).join('')+(!list.length?`<p>${connected?'No matching sessions':'Connect to the PC to see sessions.'}</p>`:'')+
+  }).join('')+(!list.length?`<p>${connected?(listFlight?'Loading sessions…':'No matching sessions'):window.Desktop?'Opening local sessions…':'Connect to the PC to see sessions.'}</p>`:'')+
    (cursor?'<button id="agentMore">More sessions</button>':'');
   if(el.dataset.signature===html)return;
   const y=el.scrollTop;el.innerHTML=html;el.dataset.signature=html;el.scrollTop=y;
  }
  async function refreshList(more=false){
   if(!hasPage()||!connected)return;
-  const token=++listSeq;
+  const key=JSON.stringify([scope,archived,search,more?cursor:null]);
+  if(listFlight?.key===key&&listFlight.token===listSeq)return;
+  const token=++listSeq;listFlight={key,token};
   nextList=Date.now()+10000;
   try{
    const data=await rpc('sessions',{archived,search,cursor:more?cursor:null});
    if(token!==listSeq||!hasPage())return;
    config=data;
+   const hint=$('#agentStream .agentEmpty small');if(hint)hint.textContent='Choose a session or start a new one.';
    list=more?[...list,...data.sessions]:data.sessions;
+   if(window.Desktop&&!archived&&!search){
+    try{localStorage.setItem(cacheKey()+':list',JSON.stringify(list.slice(0,50)));}catch{}
+   }
    cursor=data.cursor||null;
    problem();drawList();meters();buttons();
    if(!data.gated)$('#agentLink').textContent='OpenCode connected · restart OpenCode to activate the shared queue.';
    if(!$('#automationPage')&&!sid&&!search&&!archived&&list.length)select(list[0].id,false);
-  }catch(e){if(token===listSeq)problem(e.message);}
+  }catch(e){if(token===listSeq)problem(e.message);}finally{if(listFlight?.token===token)listFlight=null;}
  }
  function select(id,close=true){
   returnChat();closeFloats();
@@ -192,7 +227,7 @@ const Agent=(()=>{
  function streamMessages(data){
   const el=$('#agentStream');
   if(data.reset||!el.dataset.loaded){
-   resetPlayback();el.dataset.loaded='1';paintMessages(data);return;
+   resetPlayback();el.dataset.loaded='1';paintMessages({...data,reset:true});return;
   }
   if(!data.messages.length)return;
   const nodes=new Map($$('[data-mid]',el).map(n=>[n.dataset.mid,n]));
@@ -436,7 +471,8 @@ const Agent=(()=>{
  }
  async function refresh(){
   if(!hasPage()||!sid||!connected)return;
-  const token=++viewSeq;
+  if(viewFlight===viewSeq)return;
+  const token=++viewSeq;viewFlight=token;
   try{
    const data=await rpc('view',{session:sid,revision,known});
    if(token!==viewSeq||!hasPage())return;
@@ -444,13 +480,13 @@ const Agent=(()=>{
    if(data.session){
     data.received=Date.now();revision=data.revision||'';known=data.versions||{};
     last=data;$('#agentTitle').textContent=metaText(data.session);
-    streamMessages(data);questions(data);
+    saveLocalView(data);streamMessages(data);questions(data);
     const unsent=data.jobs.filter(j=>j.session===sid&&j.text&&!data.inbox.some(i=>i.text===j.text));
     $('#agentPending').innerHTML=[...data.inbox,...unsent].map(j=>`<div><small>Queued</small> ${esc(j.text)} ${j.mine||window.Desktop&&j.stage?`<button data-drop="${esc(j.id)}">Cancel</button>`:''}</div>`).join('');
     for(const b of $$('[data-drop]'))b.onclick=()=>cancel(b.dataset.drop);
     meters();problem();
    }
-  }catch(e){if(token===viewSeq&&(!last||++failures>=3))problem(e.message);}
+  }catch(e){if(token===viewSeq&&(!last||++failures>=3))problem(e.message);}finally{if(viewFlight===token)viewFlight=null;}
  }
  function wake(){
   clearTimeout(timer);const token=++generation;
@@ -465,7 +501,13 @@ const Agent=(()=>{
   tick();
  }
  async function act(action,data={}){
-  try{await rpc(action,{session:sid,...data});nextList=0;wake();return true;}
+  try{
+   const request={session:sid,...data};await rpc(action,request);
+   if(action==='archive'&&request.archived&&localPreview?.session.id===request.session){
+    localPreview=null;try{localStorage.removeItem(cacheKey());}catch{}
+   }
+   nextList=0;wake();return true;
+  }
   catch(e){toast(e.message);return false;}
  }
  async function cancel(id){
@@ -622,14 +664,14 @@ const Agent=(()=>{
  function render(){
   resetPlayback();
   const pc=hostID();
-  if(pc!==scope){scope=pc;sid='';list=[];config={};last=null;drafts.clear();receipts.clear();archived=false;search='';cursor=null;}
+  if(pc!==scope){localPreview=null;scope=pc;sid='';list=[];config={};last=null;drafts.clear();receipts.clear();archived=false;search='';cursor=null;}
   $('#agentMeters').hidden=false;
   $('#hamburger').setAttribute('aria-controls','agentDrawer');$('#hamburger').setAttribute('aria-label','Sessions');
   $('#main').innerHTML=`<div class="agentThread">
     <div class="agentThreadTop"><button id="agentTitle">OpenCode</button><button id="agentEdit" aria-label="Session options">•••</button></div>
     <div id="agentError" hidden><span></span><button>Retry</button></div>
     <button id="agentOlder" hidden>Earlier messages ↑</button>
-    <div id="agentStream" role="log" aria-label="Conversation"><div class="agentEmpty"><strong>OpenCode</strong><small>Choose a session or start a new one.</small><button id="agentStart">＋ New session</button></div></div>
+    <div id="agentStream" role="log" aria-label="Conversation"><div class="agentEmpty"><strong>OpenCode</strong><small>${window.Desktop?'Loading local sessions�':'Choose a session or start a new one.'}</small><button id="agentStart">＋ New session</button></div></div>
     <div id="agentQuestions"></div><div id="agentPending"></div>
     <div class="agentCompose"><div id="agentStatus"></div>
      <div class="agentInput"><textarea rows="2" id="agentText" placeholder="Ask OpenCode…" aria-label="Message OpenCode"></textarea>
@@ -669,13 +711,16 @@ const Agent=(()=>{
    try{const data=await rpc('view',{session:id,cursor:older});if(hasPage()&&id===sid)paintMessages(data,true);}
    catch(err){toast(err.message);}finally{b.disabled=false;}
   };
+  restoreLocalView();
   const entry=$('#agentText');entry.value=drafts.get(sid)||'';
   entry.oninput=()=>{closeFloats();drafts.set(sid,entry.value);resize();};
   entry.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!e.shiftKey&&(window.Desktop||e.ctrlKey||e.metaKey)){e.preventDefault();submitChoice();}};
   $('#agentSubmit').onclick=submitChoice;$('#agentStop').onclick=e=>cancel(e.currentTarget.dataset.job);
   health();drawList();resize();meters();revision='';known={};nextList=0;
+  if(window.Desktop&&!connected){nextProbe=0;if(wanted)heartbeat();}
   if(wide())sidebar(true);
   connection(connected);
+  if(!last&&localPreview?.session.id===sid)$('#agentStatus').textContent='Refreshing saved conversation�';
  }
  dualScreen.addEventListener('change',()=>{
   if(!window.Desktop||!hasPage())return;

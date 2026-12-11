@@ -201,6 +201,7 @@ partial class Bridge {
     static async Task<object> DesktopApi(string path,string method,string body){
         SafeApiPath(path);
         if(!online)throw new InvalidOperationException("The server is off. Turn it on in the left column.");
+        if(path=="ping" && method=="GET")return new {ok=true,name="Comfy Bridge",agent=agentHealth.Snapshot};
         string owner=DesktopDevice();
         // The local PC operator can manage all phones' jobs. This privilege is
         // never available through the authenticated phone HTTP interface.
