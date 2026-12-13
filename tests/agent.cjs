@@ -9,7 +9,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4500);
    await p.route('https://bridge.test/**',r=>r.fulfill({path:path.join(__dirname,'../android/assets',new URL(r.request().url()).pathname.slice(1)||'index.html')}));
    await p.addInitScript(d=>{
-    const config={paired:false,device:'pc',version:'0.1.0-beta.157'};
+    const config={paired:false,device:'pc',version:'0.1.0-beta.158'};
     if(!d){window.Native={configuration:()=>JSON.stringify(config),notificationRoute:()=>''};return;}
     window.Desktop=true;window.desktopConfiguration=config;
     const callbacks=[];window.chrome??={};window.chrome.webview={addEventListener:(n,cb)=>callbacks.push(cb),postMessage:m=>{
@@ -36,7 +36,19 @@ const assert=require('node:assert/strict'),path=require('node:path');
    });
    assert.equal(await p.locator('[data-nav=notepad]').count(),0);
    assert.equal(await p.locator('#drawer nav button').first().getAttribute('data-nav'),'agent');
-   await p.click('[data-nav=agent]');await p.waitForSelector('[data-agent-session=ses_first]');
+   await p.evaluate(()=>{
+    const original=api, gate=new Promise(r=>window.readyList=r);let first=true;
+    api=async(route,b)=>{if(first&&route==='agent/sessions'){first=false;await gate;return {...fixture,sessions:[]};}return original(route,b);};
+   });
+   await p.click('[data-nav=agent]');
+   assert(await p.locator('#agentList .spinner').isVisible());
+   assert(await p.locator('#agentStream .spinner').isVisible());
+   assert.equal(await p.locator('#agentStart').isVisible(),false);
+   await p.evaluate(()=>readyList());
+   await p.waitForFunction(()=>document.querySelector('#agentList').textContent.includes('No matching sessions'));
+   assert(await p.locator('#agentStart').isVisible());
+   await p.evaluate(()=>Agent.connection(true));
+   await p.waitForSelector('[data-agent-session=ses_first]');
    assert(await p.locator('#drawer').evaluate(d=>!d.classList.contains('open')));
    assert(await p.locator('[data-agent-session=ses_first] .scheduleClock').isVisible());
    await p.click('[data-agent-session=ses_first]');await p.waitForSelector('.agentTool');

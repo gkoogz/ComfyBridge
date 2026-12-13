@@ -37,6 +37,16 @@ const Agent=(()=>{
   }catch{localPreview=null;}
  }
 
+ let listedQuery=null, briefFirst=true;
+ const queryKey=()=>JSON.stringify([scope,archived,search]);
+ const loadingLabel=()=>window.Desktop?'Loading local sessions\u2026':'Loading sessions\u2026';
+ const loadingMarkup=label=>'<span role="status"><i class="spinner" aria-hidden="true"></i> '+label+'</span>';
+ function readProblem(e){
+  if(/HTTP 503|still (starting|initializing|loading)|temporarily unavailable|NoneType.*iterable/i.test(e.message)){
+   problem();$('#agentLink').textContent='Waiting for OpenCode. Retrying automatically\u2026';return;
+  }
+  problem(e.message);
+ }
  const drafts=new Map(),receipts=new Map();
  let list=[],config={},sid='',last=null,archived=false,search='',cursor=null,older=null;
  let generation=0,listSeq=0,viewSeq=0,nextList=0,timer,working=false,scope='',revision='',known={};
@@ -118,10 +128,10 @@ const Agent=(()=>{
    return `<div class="sessionRow"><button data-agent-session="${esc(s.id)}" class="${s.id===sid?'chosen':''}" aria-current="${s.id===sid}">
      <span><strong>${esc(metaText(s))}</strong></span>${config.scheduled?.includes(s.id)?'<i class="scheduleClock" title="Scheduled" aria-label="Scheduled"></i>':''}
      <small>${busy?job?.status==='pending'?'Queued':'<i class="spinner"></i>':when(s.time.updated)}</small></button><button class="boxSession" data-box="${esc(s.id)}" aria-label="${archived?'Restore':'Archive'} session" ${busy?'disabled':''}><svg viewBox="0 0 24 24"><path d="M3 4h18v4H3zM5 8v12h14V8M9 12h6"/>${archived?'<path d="m9 17 3-3 3 3"/>':''}</svg></button></div>`;
-  }).join('')+(!list.length?`<p>${connected?(listFlight?'Loading sessions…':'No matching sessions'):window.Desktop?'Opening local sessions…':'Connect to the PC to see sessions.'}</p>`:'')+
+  }).join('')+(!list.length?`<p>${listedQuery===queryKey()?'No matching sessions':loadingMarkup(loadingLabel())}</p>`:'')+
    (cursor?'<button id="agentMore">More sessions</button>':'');
   if(el.dataset.signature===html)return;
-  const y=el.scrollTop;el.innerHTML=html;el.dataset.signature=html;el.scrollTop=y;
+  const y=el.scrollTop;el.setAttribute('aria-busy',String(!list.length&&listedQuery!==queryKey()));el.innerHTML=html;el.dataset.signature=html;el.scrollTop=y;
  }
  async function refreshList(more=false){
   if(!hasPage()||!connected)return;
@@ -130,19 +140,20 @@ const Agent=(()=>{
   const token=++listSeq;listFlight={key,token};
   nextList=Date.now()+10000;
   try{
-   const data=await rpc('sessions',{archived,search,cursor:more?cursor:null});
+   const data=await rpc('sessions',{archived,search,cursor:more?cursor:null,brief:briefFirst&&!more});
    if(token!==listSeq||!hasPage())return;
-   config=data;
-   const hint=$('#agentStream .agentEmpty small');if(hint)hint.textContent='Choose a session or start a new one.';
+   config={...config,...data};listedQuery=queryKey();briefFirst=false;
+   const hint=$('#agentStream .agentEmpty small');if(hint&&!sid){hint.textContent='Choose a session or start a new one.';$('#agentStart').hidden=false;}
    list=more?[...list,...data.sessions]:data.sessions;
    if(window.Desktop&&!archived&&!search){
     try{localStorage.setItem(cacheKey()+':list',JSON.stringify(list.slice(0,50)));}catch{}
    }
    cursor=data.cursor||null;
    problem();drawList();meters();buttons();
-   if(!data.gated)$('#agentLink').textContent='OpenCode connected · restart OpenCode to activate the shared queue.';
+   if(data.gated===false)$('#agentLink').textContent='OpenCode connected · restart OpenCode to activate the shared queue.';
    if(!$('#automationPage')&&!sid&&!search&&!archived&&list.length)select(list[0].id,false);
-  }catch(e){if(token===listSeq)problem(e.message);}finally{if(listFlight?.token===token)listFlight=null;}
+   if(data.brief){listFlight=null;refreshList();}
+  }catch(e){if(token===listSeq){nextList=Date.now()+1000;readProblem(e);}}finally{if(listFlight?.token===token)listFlight=null;}
  }
  function select(id,close=true){
   returnChat();closeFloats();
@@ -150,7 +161,7 @@ const Agent=(()=>{
   if(id!==sid||!last){
    resetPlayback();delete $('#agentStream').dataset.loaded;
    sid=id;last=null;older=null;revision='';known={};viewSeq++;
-   $('#agentStream').innerHTML='<div class="agentEmpty"><i class="spinner"></i></div>';
+   $('#agentStream').innerHTML='<div class="agentEmpty">'+loadingMarkup('Loading conversation\u2026')+'</div>';
    $('#agentPending').replaceChildren();$('#agentQuestions').replaceChildren();delete $('#agentQuestions').dataset.key;$('#agentOlder').hidden=true;
    $('#agentText').value=drafts.get(sid)||'';resize();drawList();meters();
    $('#agentTitle').textContent=list.find(s=>s.id===sid)?.title||'OpenCode';
@@ -486,7 +497,7 @@ const Agent=(()=>{
     for(const b of $$('[data-drop]'))b.onclick=()=>cancel(b.dataset.drop);
     meters();problem();
    }
-  }catch(e){if(token===viewSeq&&(!last||++failures>=3))problem(e.message);}finally{if(viewFlight===token)viewFlight=null;}
+  }catch(e){if(token===viewSeq&&(!last||++failures>=3))readProblem(e);}finally{if(viewFlight===token)viewFlight=null;}
  }
  function wake(){
   clearTimeout(timer);const token=++generation;
@@ -664,6 +675,7 @@ const Agent=(()=>{
  function render(){
   resetPlayback();
   const pc=hostID();
+  listedQuery=null;briefFirst=true;
   if(pc!==scope){localPreview=null;scope=pc;sid='';list=[];config={};last=null;drafts.clear();receipts.clear();archived=false;search='';cursor=null;}
   $('#agentMeters').hidden=false;
   $('#hamburger').setAttribute('aria-controls','agentDrawer');$('#hamburger').setAttribute('aria-label','Sessions');
@@ -671,7 +683,7 @@ const Agent=(()=>{
     <div class="agentThreadTop"><button id="agentTitle">OpenCode</button><button id="agentEdit" aria-label="Session options">•••</button></div>
     <div id="agentError" hidden><span></span><button>Retry</button></div>
     <button id="agentOlder" hidden>Earlier messages ↑</button>
-    <div id="agentStream" role="log" aria-label="Conversation"><div class="agentEmpty"><strong>OpenCode</strong><small>${window.Desktop?'Loading local sessions�':'Choose a session or start a new one.'}</small><button id="agentStart">＋ New session</button></div></div>
+    <div id="agentStream" role="log" aria-label="Conversation"><div class="agentEmpty"><strong>OpenCode</strong><small>${loadingMarkup(loadingLabel())}</small><button id="agentStart" hidden>＋ New session</button></div></div>
     <div id="agentQuestions"></div><div id="agentPending"></div>
     <div class="agentCompose"><div id="agentStatus"></div>
      <div class="agentInput"><textarea rows="2" id="agentText" placeholder="Ask OpenCode…" aria-label="Message OpenCode"></textarea>
@@ -720,7 +732,7 @@ const Agent=(()=>{
   if(window.Desktop&&!connected){nextProbe=0;if(wanted)heartbeat();}
   if(wide())sidebar(true);
   connection(connected);
-  if(!last&&localPreview?.session.id===sid)$('#agentStatus').textContent='Refreshing saved conversation�';
+  if(!last&&localPreview?.session.id===sid)$('#agentStatus').textContent='Refreshing saved conversation…';
  }
  dualScreen.addEventListener('change',()=>{
   if(!window.Desktop||!hasPage())return;

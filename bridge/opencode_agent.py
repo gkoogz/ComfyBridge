@@ -32,9 +32,16 @@ def ident(value, prefix=''):
     return value
 
 
+def page_rows(page):
+    rows = page.get('data') if isinstance(page, dict) else None
+    if not isinstance(rows, list):
+        raise ConnectionError('OpenCode is still initializing.')
+    return rows
+
+
 def session_info(s):
     info = pick(s, 'id', 'title', 'time', 'agent', 'parentID', 'outcome')
-    info['directory'] = s.get('location', {}).get('directory', '')
+    info['directory'] = (s.get('location') or {}).get('directory', '')
     info['model'] = pick(s.get('model') or {}, 'providerID', 'id', 'variant')
     return info
 
@@ -46,12 +53,12 @@ def public_message(m):
         return None
     out = pick(m, 'id', 'type', 'time', 'text', 'outcome', 'finish')
     out['parts'] = []
-    for item in m.get('content', []):
+    for item in (m.get('content') or []):
         if item['type'] == 'text':
             out['parts'].append(dict(type='text', text=item['text']))
         elif item['type'] == 'tool':
-            state = item.get('state', {})
-            content = state.get('content', [])
+            state = item.get('state') or {}
+            content = state.get('content') or []
             lines = [c.get('text', '') for c in content if isinstance(c, dict) and c.get('type') == 'text']
             out['parts'].append(dict(type='tool', name=item['name'], status=state.get('status'),
                                      input=json.dumps(state.get('input', {}), ensure_ascii=False)[:6000],
@@ -94,6 +101,7 @@ class Service:
     def __init__(self, http, path=SERVICE):
         self.http, self.path = http, path
         self.models = {}
+        self.default = {}
         self.until = 0
         self.rates = {}
         self.started = 0
@@ -129,7 +137,10 @@ class Service:
                                  else f'OpenCode rejected this request (HTTP {r.status}).')
             raw = await r.read()
             value = json.loads(raw) if raw else {}
-            return value if page or not isinstance(value, dict) else value.get('data', value)
+            result = value if page or not isinstance(value, dict) else value.get('data', value)
+            if body is None and method in (None, 'GET') and (not raw or result is None):
+                raise ConnectionError('OpenCode is still initializing.')
+            return result
 
     async def connect(self):
         try:
@@ -260,17 +271,27 @@ class Service:
         return self.schedules or []
 
     async def sessions(self, body):
-        active = await self.connect()
         query = dict(limit=50, parentID='null', archived='true' if body.get('archived') else 'false')
         if body.get('search'):
             query['search'] = str(body['search'])[:180]
         if body.get('cursor'):
             query = dict(cursor=str(body['cursor'])[:8192], limit=50)
-        listing, catalog, scheduled = await asyncio.gather(self.call('session?'+urlencode(query), page=True),
-                                                           self.catalogue(), self.schedules_for_list())
-        return dict(sessions=[session_info(s) for s in listing['data']], active=list(active), scheduled=scheduled, defaultModel=self.default,
-                    cursor=listing.get('cursor', {}).get('next') if len(listing['data'])==50 else None,
-                    home=str(Path.home()), **catalog)
+        route = 'session?'+urlencode(query)
+        if body.get('brief'):
+            try:
+                listing = await self.call(route, page=True)
+            except WAIT:
+                await self.connect()
+                listing = await self.call(route, page=True)
+            extra = dict(brief=True)
+        else:
+            active = await self.connect()
+            listing, catalog, scheduled = await asyncio.gather(self.call(route, page=True),
+                                                               self.catalogue(), self.schedules_for_list())
+            extra = dict(active=list(active), scheduled=scheduled, defaultModel=self.default, **catalog)
+        rows = page_rows(listing)
+        return dict(sessions=[session_info(s) for s in rows], home=str(Path.home()),
+                    cursor=(listing.get('cursor') or {}).get('next') if len(rows)==50 else None, **extra)
 
     async def view(self, sid, body):
         path = 'session/'+sid
@@ -279,15 +300,15 @@ class Service:
         if cursor:
             query['cursor'] = cursor
         result = await self.call(path+'/message?'+urlencode(query), page=True)
-        rows = result['data']
-        previous = result.get('cursor', {}).get('next') if len(rows)==query['limit'] else None
+        rows = page_rows(result)
+        previous = (result.get('cursor') or {}).get('next') if len(rows)==query['limit'] else None
         public = dict(messages=[item for m in reversed(rows) if (item := public_message(m))], cursor=previous)
         if cursor:
             return public
         s, active, inbox, permissions, forms = await asyncio.gather(
             self.call(path), self.call('session/active'), self.call(path+'/inbox'),
             self.call(path+'/permission'), self.call(path+'/form'))
-        await self.catalogue()
+        # Session discovery fills the shared catalogue separately from transcript reads.
         model = s.get('model') or self.default
         if not s.get('model'):
             s['model'] = model
@@ -323,8 +344,8 @@ class Service:
                         parts.append(dict(type='tool',name=live['name'],input=live['text'],output='',status='writing'))
                         break
             event, kind = self.timings.get(sid, (0,''))
-            tool = next((p['name'] for m in turn for p in m.get('content',[])
-                         if p['type']=='tool' and p.get('state',{}).get('status') in ('pending','running')), None)
+            tool = next((p['name'] for m in turn for p in (m.get('content') or [])
+                         if p['type']=='tool' and (p.get('state') or {}).get('status') in ('pending','running')), None)
             phase = ('Awaiting approval' if permissions else 'Awaiting answer' if forms else
                      'Running '+tool if tool else 'Compacting' if rows and rows[0]['type']=='compaction' else
                      'Writing '+live['name'] if live else

@@ -156,6 +156,18 @@ class TestQueue(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reset['reset'])
         self.assertEqual(reset['messages'],transcript)
 
+    async def test_first_list_retries_null_page_without_catalogue(self):
+        self.service.call = AsyncMock(side_effect=[{'data':None},{'data':[{'id':self.sid}]}])
+        result = await self.service.action('sessions',{'brief':True})
+        self.assertEqual([s['id'] for s in result['sessions']], [self.sid])
+        self.assertTrue(all(c.args[0].startswith('session?') for c in self.service.call.await_args_list))
+
+    def test_in_progress_tool_can_have_null_output(self):
+        msg = public_message({'id':'m','type':'assistant','content':[
+            {'type':'tool','name':'shell','state':{'status':'pending','content':None}}]})
+        self.assertEqual(msg['parts'][0]['output'],'')
+        self.assertEqual(public_message({'type':'assistant','content':None})['parts'],[])
+
     async def test_session_list_during_service_restart(self):
         result = {'sessions': []}
         self.service.sessions = AsyncMock(side_effect=[ValueError('starting'),result])
