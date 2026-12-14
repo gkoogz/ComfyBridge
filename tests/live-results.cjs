@@ -59,13 +59,24 @@ const assert=require('node:assert/strict'),path=require('node:path');
     const pixels=$('#result .watchPixels'),thumb=$('.inflightThumb img');
     const payload={kind,settings:{width:480,height:720},count:2,requestId:'batch-'+kind};
     acceptSubmission(payload,{batch:payload.requestId,ids:['new1-'+kind,'new2-'+kind]});
-    const same=pixels===$('#result .watchPixels')&&pixels.src===frame2&&thumb===$('.inflightThumb img')&&thumb.src===frame2;
+    const same=pixels===$('#result .watchPixels')&&pixels.src===frame2&&thumb===$('.inflightThumb:last-of-type img')&&thumb.src===frame2;
     return [same,$$('.inflightThumb').length,$$('.inflightThumb .waitingDots').length];
    },kind);
    assert.deepEqual(retained,[true,3,2]);
+   const order=async selector=>p.locator(selector).evaluateAll(tiles=>tiles
+    .sort((a,b)=>a.getBoundingClientRect().left-b.getBoundingClientRect().left)
+    .map(tile=>[tile.querySelector('img').dataset.frameJob,!!tile.querySelector('.spinner')]));
+   const expected=[['new2-'+kind,false],['new1-'+kind,false],['live-'+kind,true]];
+   assert.deepEqual(await order('#carousel .inflightThumb'),expected);
+   await p.evaluate(()=>{
+    jobs.forEach((job,i)=>job.queuePosition=i+1);
+    jobs.reverse();renderCarousel();
+   });
+   assert.deepEqual(await order('#carousel .inflightThumb'),expected);
    await fold.click();
+   assert.deepEqual(await order('.foldLive'),expected);
    assert.equal(await p.locator('.foldLive .waitingDots').count(),2);
-   await p.evaluate(()=>{jobs=jobs.slice(0,1);queueReceipts.clear();renderCarousel();});
+   await p.evaluate(()=>{jobs=jobs.filter(j=>j.id===active);queueReceipts.clear();renderCarousel();});
    assert.equal(await foldedFrame.getAttribute('src'),await p.evaluate(()=>frame2));
    await fold.click();
    await p.locator('#carousel [data-media]').click();assert.equal(await p.locator('#result .asset').getAttribute('data-id'),'old-'+kind);

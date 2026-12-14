@@ -16,8 +16,9 @@ function generationQueue(){
  const byId=new Map(queueReceipts);
  for(const job of jobs)byId.set(job.id,job);
  return [...byId.values()].filter(j=>j.kind===page&&liveStatus(j.status))
-  .sort((a,b)=>Number(b.id===active)-Number(a.id===active)||
-   (a.queuePosition??Infinity)-(b.queuePosition??Infinity)||a.created-b.created||a.ordinal-b.ordinal);
+  // New receipts have no server position yet. Put them before the numbered queue.
+  .sort((a,b)=>Number(a.id===active)-Number(b.id===active)||
+   (b.queuePosition??Infinity)-(a.queuePosition??Infinity)||b.created-a.created||b.ordinal-a.ordinal);
 }
 const waitingDots='<i class="waitingDots" aria-hidden="true"><i></i><i></i><i></i></i>';
 function waitingForTurn(job){
