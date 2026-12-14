@@ -5,7 +5,8 @@ import time
 import unittest
 import uuid
 import random
-from civitai_browser import Browser, cdn
+from civitai_browser import Browser, cdn, restore_missing_observations
+from unittest.mock import patch
 
 
 class Models:
@@ -106,6 +107,37 @@ class BrowseTests(unittest.TestCase):
         for _ in range(4):self.b.observe('1','reactions',x,1,'1')
         self.b.observe('1','collection:4',x,1,'1');self.assertEqual(self.b.weights('1')['tags']['12'],2)
         self.b.observe('1','reactions',x,0,'2');self.assertEqual(self.b.weights('1')['tags']['12'],1)
+    def test_import_precision_and_confirmed_removals(self):
+        stamp=1797166957.2314641
+        self.b.leases['1']=time.monotonic()+30
+        self.b.public_curations=lambda *args,**kwargs:([],0)
+        self.b.transport=lambda token,route,value,write,rest: (
+            dict(items=[image()]) if route=='image.getInfinite' else self.api(token,route,value,write,rest))
+        with patch('civitai_browser.time.sleep'), patch('civitai_browser.time.time',return_value=stamp):
+            self.b._import_loop('1','account-a')
+        self.assertTrue(self.b.setting('1','import')['complete'])
+        self.assertEqual(self.b.learned_weights('1')['tags'],{'12':2})
+        for day,expected in [(1,2),(2,0)]:
+            self.b.finish_social_scan('1','reaction',stamp+day*86400)
+            self.b.finish_collection_scan('1',4,stamp+day*86400)
+            self.assertEqual(self.b.learned_weights('1')['tags'].get('12',0),expected)
+
+    def test_repair_is_additive_and_account_scoped(self):
+        item=self.b.remember('1',image())
+        self.b.remember('2',image())
+        self.b.merge_social_page('1','reaction',[(1,'Heart'),(1,'Like')],10)
+        self.b.merge_collection_page('1',4,[item],10)
+        self.b.observe('1','vote:12',item,1,'9')
+        self.b.save('1','weight-overrides',{'tag:12':{'offset':7}})
+        with self.b.db() as db:
+            restore_missing_observations(db)
+            restore_missing_observations(db)
+        self.assertEqual(self.b.weights('1')['tags'],{'12':11})
+        self.assertEqual(self.b.weights('2')['tags'],{})
+        light=image()
+        del light['tags']
+        self.assertEqual(self.b.remember('1',light)['tags'],item['tags'])
+
     def test_import_resumes_and_does_not_inflate(self):
         self.b.leases['1']=time.monotonic()+20;self.b.running.add('1');self.b.import_loop('1','account-a')
         self.assertTrue(self.b.setting('1','import')['complete']);weights=self.b.weights('1')

@@ -1127,3 +1127,12 @@ individual votes, and sends the changes after the quiet period. Pending
 batches survive a reload and retry after reconnecting. A request receipt
 keeps each batch from being applied twice. Media highlights show the
 last vote on that particular image, while the weight is account-wide.
+
+## Feed weight recovery in Beta 161
+
+Daily imports retain contributions while the matching like or collection entry
+is present. Two completed scans must miss an entry before a remote removal takes
+effect. Comparing text timestamps as SQLite REAL values could discard a whole
+fresh import through rounding. The one-time upgrade rebuilds missing observations
+from confirmed memberships and cached media, keyed by account, source and image.
+Existing observations and manual overrides take precedence.

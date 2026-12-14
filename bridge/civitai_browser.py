@@ -45,6 +45,32 @@ def cdn(value, variant='width=640'):
     return value
 
 
+def restore_missing_observations(db):
+    """Rebuild missing contributions from confirmed memberships and cached tags."""
+    rows = db.execute("""
+        WITH memberships(account,source,image,score,stamp) AS (
+            SELECT account,'reactions',subject,count(*),max(max(seen,local_updated))
+            FROM social_members WHERE kind='reaction' AND present=1 AND (seen>0 OR local_updated>0)
+            GROUP BY account,subject
+            UNION ALL
+            SELECT account,'collection:'||collection,image,1,max(seen,local_updated)
+            FROM collection_members WHERE present=1 AND (seen>0 OR local_updated>0)
+        )
+        SELECT s.account,s.source,s.image,s.score,s.stamp,m.payload
+        FROM memberships s JOIN media m ON m.account=s.account AND m.id=s.image
+        WHERE NOT EXISTS (SELECT 1 FROM observations o
+            WHERE o.account=s.account AND o.source=s.source AND o.image=s.image)
+    """).fetchall()
+    for account, source, image, score, stamp, payload in rows:
+        try:
+            item = json.loads(payload)
+            tags = {str(t['id']):t.get('name','') for t in item.get('tags') or []}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        db.execute('INSERT OR IGNORE INTO observations VALUES(?,?,?,?,?,?,?)',
+                   (account,source,image,item.get('creatorId',''),json.dumps(tags),score,str(stamp)))
+
+
 class Browser:
     def __init__(self, data, models, gallery, transport=None):
         self.data = Path(data) / 'civitai-browser'
@@ -98,6 +124,9 @@ class Browser:
                     for member in cached.get('collections',[]) or []:
                         if member.get('collectionId'):db.execute('INSERT OR IGNORE INTO collection_members(account,collection,image,present) VALUES(?,?,?,1)',(row['account'],str(member['collectionId']),row['id']))
                 db.execute("INSERT INTO settings VALUES('','collection-index-migrated','true')")
+            if not db.execute("SELECT 1 FROM settings WHERE account='' AND key='weight-recovery-161'").fetchone():
+                restore_missing_observations(db)
+                db.execute("INSERT OR IGNORE INTO settings VALUES('','weight-recovery-161','true')")
             db.execute('DELETE FROM api_cache WHERE expires<?',(time.time(),))
             # Upgrade existing sessions as recently offered, not proven viewed.
             for row in db.execute("SELECT account,payload,touched FROM feed_sessions WHERE channel='mix' AND json_valid(payload)").fetchall():
@@ -293,6 +322,10 @@ class Browser:
             previous=json.loads(row[0]) if row else {}
             for reaction in reactions:
                 if reaction in REACTIONS:db.execute("INSERT OR IGNORE INTO social_members(account,kind,subject,value,present) VALUES(?,'reaction',?,?,1)",(account,image_id,reaction))
+            if not item['tagsKnown'] and previous.get('tags'):
+                item.update(tags=previous['tags'], tagsKnown=True)
+            if not item['creatorId'] and previous.get('creatorId'):
+                item.update(creatorId=previous['creatorId'], credit=previous.get('credit',''))
             for key in ('collections','collectionsChecked'):
                 if key in previous:item[key]=previous[key]
             if previous.get('detailVersion')==2:
@@ -338,6 +371,12 @@ class Browser:
             db.execute('UPDATE social_members SET missing=missing+1 WHERE account=? AND kind=? AND present=1 AND seen<? AND local_updated<?',(account,kind,stamp,stamp))
             db.execute('UPDATE social_members SET present=0 WHERE account=? AND kind=? AND missing>=2 AND local_updated<?',(account,kind,stamp))
             db.execute('INSERT OR REPLACE INTO settings VALUES(?,?,?)',(account,key,json.dumps(stamp)))
+            # Weight lifetime follows the membership index, including its two-scan
+            # grace period. Converting text timestamps to REAL can round down.
+            if kind=='reaction':
+                db.execute("""DELETE FROM observations WHERE account=? AND source='reactions'
+                    AND NOT EXISTS (SELECT 1 FROM social_members s WHERE s.account=observations.account
+                        AND s.kind='reaction' AND s.subject=observations.image AND s.present=1)""", (account,))
             if kind=='follow':
                 ids=[r[0] for r in db.execute("SELECT subject FROM social_members WHERE account=? AND kind='follow' AND present=1",(account,))]
                 db.execute('INSERT OR REPLACE INTO settings VALUES(?,?,?)',(account,'follows',json.dumps(ids)))
@@ -376,6 +415,11 @@ class Browser:
             db.execute('UPDATE collection_members SET missing=missing+1 WHERE account=? AND collection=? AND present=1 AND seen<? AND local_updated<?',(account,str(cid),stamp,stamp))
             db.execute('UPDATE collection_members SET present=0 WHERE account=? AND collection=? AND missing>=2 AND local_updated<?',(account,str(cid),stamp))
             db.execute('INSERT OR REPLACE INTO settings VALUES(?,?,?)',(account,key,json.dumps(stamp)))
+
+            db.execute("""DELETE FROM observations WHERE account=? AND source=?
+                AND NOT EXISTS (SELECT 1 FROM collection_members c WHERE c.account=observations.account
+                    AND c.collection=? AND c.image=observations.image AND c.present=1)""",
+                (account,'collection:'+str(cid),str(cid)))
 
     def collection_index(self, account):
         result={}
@@ -664,8 +708,6 @@ class Browser:
                 if cursor is None:
                     if source=='reactions':self.finish_social_scan(account,'reaction',float(state['stamp']))
                     if source.startswith('collection:'):self.finish_collection_scan(account,source.split(':')[1],float(state['stamp']))
-                    with self.db() as db:
-                        db.execute('DELETE FROM observations WHERE account=? AND source=? AND CAST(stamp AS REAL)<?', (account, source, float(state['stamp'])))
                     state['index']+=1
                 self.save(account, 'import', state)
                 time.sleep(3)
