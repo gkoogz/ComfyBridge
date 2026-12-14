@@ -457,6 +457,10 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         item=data['items'][0];file=Path(w.rows('SELECT path FROM media')[0]['path'])
         self.assertEqual(item['sha256'], hashlib.sha256(file.read_bytes()).hexdigest())
         self.assertNotIn('path',item)
+        self.assertEqual((item['width'],item['height']),(48,64))
+        Image.new('RGB',(64,48)).save(file)
+        _,resized=await self.request('media-index')
+        self.assertEqual((resized['items'][0]['width'],resized['items'][0]['height']),(64,48))
         file.write_bytes(b'different video');await self.request('archive',dict(id=item['id'],archived=True))
         _,data=await self.request('media-index');new=data['items'][0]
         self.assertEqual(new['archived'],1);self.assertEqual(new['size'],15)

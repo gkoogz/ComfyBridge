@@ -94,6 +94,21 @@ def expire_archive(db, root, now=None):
             db.execute('UPDATE media SET archived=2 WHERE id=?', (identity,))
 
 
+def media_dimensions(path, kind):
+    try:
+        if kind == 'video':
+            import av
+            with av.open(str(path)) as video:
+                stream = video.streams.video[0]
+                return stream.width, stream.height
+        from PIL import Image
+        with Image.open(path) as image:
+            return image.size
+    except (OSError, ValueError, IndexError, ImportError):
+        # A damaged or unsupported header must not prevent syncing other files.
+        return 0, 0
+
+
 def media_manifest(items, root, cache_dir):
     expired = [item['id'] for item in items if item['archived']==2]
     items = [item for item in items if item['archived']!=2]
@@ -102,9 +117,13 @@ def media_manifest(items, root, cache_dir):
     # the library normally requires only a file stat, not rereading every MP4.
     cache = None
     saved = {}
+    dimensions = {}
+    new_dimensions = []
     try:
         cache = sqlite3.connect(cache_dir/'media-hashes.sqlite')
         cache.execute('CREATE TABLE IF NOT EXISTS hashes(id TEXT PRIMARY KEY, sig TEXT, digest TEXT, checked REAL)')
+        cache.execute('CREATE TABLE IF NOT EXISTS dimensions(id TEXT PRIMARY KEY, sig TEXT, width INTEGER, height INTEGER)')
+        dimensions = {id: (sig, w, h) for id,sig,w,h in cache.execute('SELECT * FROM dimensions')}
         saved = {id: (sig, digest, checked) for id,sig,digest,checked in cache.execute('SELECT * FROM hashes')}
     except sqlite3.Error:
         if cache: cache.close()
@@ -125,6 +144,15 @@ def media_manifest(items, root, cache_dir):
             else:
                 digest = file_digest(path, key)
                 updates.append((item['id'],sig,digest,now))
+            cached = dimensions.get(item['id'])
+            if cached and cached[0] == sig:
+                width, height = cached[1:]
+            else:
+                width, height = media_dimensions(path, item['kind'])
+                if width and height:
+                    new_dimensions.append((item['id'], sig, width, height))
+            if width and height:
+                item.update(width=width, height=height)
             item.update(sha256=digest, size=st.st_size, source='available')
         except FileNotFoundError:
             item['source'] = 'missing' if (root/'output').is_dir() else 'unavailable'
@@ -132,9 +160,11 @@ def media_manifest(items, root, cache_dir):
             item['source'] = 'unavailable'
     if cache:
         try:
+            if new_dimensions:
+                cache.executemany('INSERT OR REPLACE INTO dimensions VALUES(?,?,?,?)', new_dimensions)
             if updates:
                 cache.executemany('INSERT OR REPLACE INTO hashes VALUES(?,?,?,?)', updates)
-                cache.commit()
+            cache.commit()
         except sqlite3.Error:
             pass  # A busy/readonly hash cache cannot invalidate a verified transfer.
         finally:

@@ -170,3 +170,12 @@ body:is([data-page=image],[data-page=video]) .modeRow{margin:2px 0 7px}
 /* Starting-image operations stay below the picker, with a separate compact metadata row. */
 .imageSourceTools{gap:8px;align-items:center}.sourceEditActions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.imageSourceTools>#clearUpload{margin-left:auto;flex:none}.imageSourceTools button{padding:8px 10px}.imageSourceInfo{display:flex;justify-content:flex-start;align-items:baseline;gap:8px;flex-wrap:wrap;margin-top:7px;text-align:left}.imageSourceInfo strong{font-size:16px}.imageSourceInfo small{font-size:12px}.imageSourceInfo .warning{font-size:11px;margin:0;color:#e9c86d}#upscaleRemacri .spinner{width:12px;height:12px;vertical-align:middle}@media(max-width:360px){.imageSourceTools{gap:5px}.imageSourceTools button{padding:8px 6px;font-size:11px}.sourceEditActions{gap:4px}}
 .kreaSettings{display:grid;gap:5px;padding:8px 0 16px}.kreaSettings small{color:var(--muted)}
+
+.waitingDots{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:4px;pointer-events:none}
+.waitingDots i{width:5px;height:5px;background:var(--mint);border-radius:50%;animation:queueBounce 1.2s ease-in-out infinite}
+.waitingDots i:nth-child(2){animation-delay:.13s}
+.waitingDots i:nth-child(3){animation-delay:.26s}
+.foldLive .waitingDots{gap:2px}
+.foldLive .waitingDots i{width:3px;height:3px}
+@keyframes queueBounce{0%,50%,100%{transform:translateY(2px);opacity:.55}25%{transform:translateY(-3px);opacity:1}}
+@media(prefers-reduced-motion:reduce){.waitingDots i{animation:none}}

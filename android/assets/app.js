@@ -725,8 +725,13 @@ function acceptSubmission(payload,accepted){
  });
  const id=acceptedJobs[0]?.id;
  if(id){
-  liveSelection={id,kind,width:dimensions.width,height:dimensions.height,skip:false,busy:false,error:''};
-  if(page===kind){const panel=$('#latestPanel');if(panel?.classList.contains('folded'))$('.foldToggle',panel).click();renderResults();}
+  if(page===kind){
+   followRunning=true;
+   if(!currentGeneration(kind))liveSelection={id,kind,width:dimensions.width,height:dimensions.height};
+   const panel=$('#latestPanel');
+   if(panel?.classList.contains('folded'))$('.foldToggle',panel).click();
+   renderResults();
+  }
  }
 }
 async function resolvePendingSubmission(kind){
@@ -874,7 +879,7 @@ function updateProgress(){if(!$('#play'))return;
  }
  else{const last=jobs.find(j=>j.kind===page);$('#jobMessage').textContent=last?.status==='complete'?'Generation complete':last?.status==='error'?'Generation failed — details below':'';if(last?.status==='error')$('#genError').innerHTML='<div class="errorbox">'+esc(last.error)+'</div>';}
  if(['image','video'].includes(page)){
-  if(!liveSelection&&currentGeneration(page)&&!library.some(x=>x.kind===page&&!x.archived))liveSelection={id:active,kind:page};
+  followActiveGeneration();
   if(liveSelection)renderLiveGeneration($('#result'));
  }
  renderCarousel();
@@ -891,16 +896,17 @@ function refreshCarouselSelection(){
 const recentResults=()=>library.filter(x=>x.kind===page&&!x.archived);
 const carouselItems=()=>recentResults().slice(0,20);
 function latestResultSummary(){
- const live=selectedGeneration(page);
  const thumbs=carouselItems().map(item=>{
   const src=media(item.id,true);
   const time=item.kind==='video'&&item.duration>0?'<small>'+esc(duration(item.duration))+'</small>':'';
   return '<div class="foldResult" data-media="'+esc(item.id)+'">'+(src?'<img class="foldThumb" src="'+esc(src)+'" decoding="async" draggable="false" alt="Generated '+item.kind+'">':'<span class="foldThumb" aria-label="Thumbnail unavailable"></span>')+time+'</div>';
  });
- if(live){
-  const preview=frames.get(live.id)?.url;
-  thumbs.unshift('<div class="foldResult foldLive" style="aspect-ratio:'+generationAspect(live)+'" aria-label="Generation in progress"><img class="foldThumb" data-frame-job="'+esc(live.id)+'" '+(preview?'src="'+esc(preview)+'"':'hidden')+' alt=""><i class="spinner" aria-hidden="true"></i></div>');
- }
+ const queued=generationQueue().map(job=>{
+  const waiting=waitingForTurn(job),preview=frames.get(job.id)?.url;
+  const indicator=waiting?waitingDots:'<i class="spinner" aria-hidden="true"></i>';
+  return '<div class="foldResult foldLive" style="aspect-ratio:'+generationAspect(job)+'" aria-label="'+(waiting?'Queued':'Generation in progress')+'"><img class="foldThumb" data-frame-job="'+esc(job.id)+'" '+(preview?'src="'+esc(preview)+'"':'hidden')+' alt="">'+indicator+'</div>';
+ });
+ thumbs.unshift(...queued);
  return thumbs.length?'<div class="foldRecent">'+thumbs.join('')+'</div>':{hint:'No results yet'};
 }
 function renderCarousel(){
@@ -912,29 +918,55 @@ function renderCarousel(){
  const key=JSON.stringify(items.map(x=>[x.id,media(x.id,true),x.duration]));
  if(strip.dataset.key!==key){
   strip.dataset.key=key;
-  strip.innerHTML=items.map(item=>{
+  const existing=new Map($$('[data-media]',strip).map(tile=>[tile.dataset.media,tile]));
+  let next=strip.firstElementChild;
+  for(const item of items){
    const src=media(item.id,true);
    const time=item.kind==='video'&&item.duration>0?duration(item.duration):'';
-   return `<button class="thumb" data-media="${esc(item.id)}" aria-label="Generated ${item.kind}${time?', '+time:''}">${src?'<img src="'+esc(src)+'" decoding="async" alt="">':''}${time?'<span>▶ '+time+'</span>':''}</button>`;
-  }).join('');
+   const tile=existing.get(item.id)||document.createElement('button');
+   existing.delete(item.id);
+   tile.className='thumb';
+   tile.dataset.media=item.id;
+   tile.setAttribute('aria-label','Generated '+item.kind+(time?', '+time:''));
+   if(tile.dataset.src!==src||tile.dataset.time!==time){
+    tile.dataset.src=src;tile.dataset.time=time;
+    tile.innerHTML=(src?'<img src="'+esc(src)+'" decoding="async" alt="">':'')+
+     (time?'<span>\u25b6 '+time+'</span>':'');
+   }
+   if(tile!==next)strip.insertBefore(tile,next);
+   next=tile.nextElementSibling;
+  }
+  for(const tile of existing.values())tile.remove();
   wireMedia(carousel);
  }
- const live=selectedGeneration(page);
- const pending=!!live;
- let tile=carousel.querySelector('.inflightThumb');
- if(!pending){tile?.remove();}
- else{
-  if(!tile){tile=document.createElement('button');tile.className='thumb inflightThumb';tile.innerHTML='<img hidden alt=""><i class="spinner"></i>';carousel.prepend(tile);}
+ const tiles=new Map($$('.inflightThumb',carousel).map(tile=>[tile.dataset.liveJob,tile]));
+ let position=carousel.firstElementChild;
+ for(const job of generationQueue()){
+  let tile=tiles.get(job.id);
+  tiles.delete(job.id);
+  if(!tile){
+   tile=document.createElement('button');tile.className='thumb inflightThumb';
+   tile.dataset.liveJob=job.id;tile.innerHTML='<img hidden alt="">';
+   tile.onclick=()=>selectLiveGeneration(job.id);
+  }
+  if(tile!==position)carousel.insertBefore(tile,position);
+  position=tile.nextElementSibling;
+  tile.style.aspectRatio=generationAspect(job);
+  const waiting=waitingForTurn(job);
+  if(tile.dataset.waiting!==String(waiting)){
+   tile.dataset.waiting=String(waiting);
+   tile.setAttribute('aria-label','View '+(waiting?'queued ':'live ')+job.kind+' preview');
+   tile.querySelector('i')?.remove();
+   tile.insertAdjacentHTML('beforeend',waiting?waitingDots:'<i class="spinner" aria-hidden="true"></i>');
+  }
   const image=tile.querySelector('img');
-  tile.disabled=false;tile.style.aspectRatio=generationAspect(live);tile.dataset.liveJob=live.id;tile.setAttribute('aria-label','View live '+live.kind+' preview');
-  tile.onclick=()=>selectLiveGeneration(live.id);
-  if(imagePreviewProtocol){
-   bindFrame(image,live.id);
-  }else{
-   delete image.dataset.frameJob;image.hidden=!previewAvailable||!jobs.some(j=>j.id===active&&j.kind===page);
+  if(imagePreviewProtocol)bindFrame(image,job.id);
+  else{
+   delete image.dataset.frameJob;image.hidden=!previewAvailable||job.id!==active;
    if(!image.hidden)image.src='/preview?t='+Date.now();
   }
  }
+ for(const tile of tiles.values())tile.remove();
  refreshCarouselSelection();pruneFrames();
 }
 function duration(n){return Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0');}

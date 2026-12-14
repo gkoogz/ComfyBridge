@@ -7,7 +7,22 @@ const liveJob=id=>jobs.find(j=>j.id===id);
 const currentGeneration=(kind=page)=>{const j=liveJob(active);return j?.kind===kind&&liveStatus(j.status)?j:null;};
 const nextGeneration=(kind=page)=>currentGeneration(kind)||jobs.filter(j=>j.kind===kind&&liveStatus(j.status))
  .sort((a,b)=>a.queuePosition-b.queuePosition||a.created-b.created)[0];
-const selectedGeneration=(kind=page)=>{const selected=liveSelection?.kind===kind?liveJob(liveSelection.id):null;return selected&&liveStatus(selected.status)?selected:nextGeneration(kind);};
+let followRunning=true;
+function followActiveGeneration(){
+ const job=currentGeneration();
+ if(followRunning&&job&&job.id!==liveSelection?.id)liveSelection={id:job.id,kind:job.kind};
+}
+function generationQueue(){
+ const byId=new Map(queueReceipts);
+ for(const job of jobs)byId.set(job.id,job);
+ return [...byId.values()].filter(j=>j.kind===page&&liveStatus(j.status))
+  .sort((a,b)=>Number(b.id===active)-Number(a.id===active)||
+   (a.queuePosition??Infinity)-(b.queuePosition??Infinity)||a.created-b.created||a.ordinal-b.ordinal);
+}
+const waitingDots='<i class="waitingDots" aria-hidden="true"><i></i><i></i><i></i></i>';
+function waitingForTurn(job){
+ return job?.id!==active&&['pending','submitting'].includes(job?.status);
+}
 function generationAspect(job){const s=liveSelection?.id===job?.id?liveSelection:job;return (Number(job?.width||s?.width)||1)+' / '+(Number(job?.height||s?.height)||1);}
 function stopFrames(){
  if(frameStream)frameStream.controller.abort();
@@ -19,18 +34,21 @@ function pruneFrames(){
  }
 }
 function leaveLivePreview(){
- liveSelection=null;lastCaptured=null;stopFrames();
+ followRunning=true;liveSelection=null;lastCaptured=null;stopFrames();
  for(const frame of frames.values())URL.revokeObjectURL(frame.url);
  frames.clear();
 }
 function selectLiveGeneration(id){
+ followRunning=id===active;
  liveSelection={id,kind:liveJob(id)?.kind||queueHistory.find(j=>j.id===id)?.kind||page,skip:false,busy:false,error:''};
  renderResults();
 }
 function paintFrame(id){
  const frame=frames.get(id);if(!frame)return;
  for(const el of $$('[data-frame-job]')){
-  if(el.dataset.frameJob===id&&el.src!==frame.url){el.src=frame.url;el.hidden=false;}
+  if(el.dataset.frameJob!==id)continue;
+  if(el.getAttribute('src')!==frame.url)el.src=frame.url;
+  el.hidden=false;
  }
  if(id===liveSelection?.id&&liveJob(id)?.status==='running'&&!liveSelection.skip&&!liveSelection.busy&&!liveSelection.error){
   const caption=$('.watchCaption');if(caption)caption.textContent='Live preview';
@@ -75,9 +93,10 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopFrames(
 
 function renderLiveGeneration(box){
  const view=liveSelection;if(!box||!view||!['image','video'].includes(page))return false;
- const job=liveJob(view.id),history=queueHistory.find(j=>j.id===view.id);
+ const job=liveJob(view.id)||queueReceipts.get(view.id),history=queueHistory.find(j=>j.id===view.id);
  const kind=view.kind||job?.kind||history?.kind||page;if(kind!==page)return false;
  const status=job?.status||history?.status;
+ if(view.id===active&&status==='running')followRunning=true;
  const output=library.find(j=>j.job===view.id&&j.kind===kind);
  if(status==='cancelled'&&nextGeneration(kind)&&nextGeneration(kind).id!==view.id){
   selectLiveGeneration(nextGeneration(kind).id);return true;
@@ -100,7 +119,13 @@ function renderLiveGeneration(box){
   view.skip||status==='cancelling'?'Skipping '+kind+'…':frames.has(view.id)?'Live preview':
   view.id===active?'Waiting for the first preview…':'Queued for generation');
  $('.watchCaption',box).textContent=label;
- $('.previewBusy',box).hidden=!!view.error||status==='cancelled'||status==='error';
+ const indicator=$('.previewBusy',box),waiting=!output&&waitingForTurn(job||history);
+ if(indicator.dataset.waiting!==String(waiting)){
+  indicator.dataset.waiting=String(waiting);
+  indicator.setAttribute('aria-label',waiting?'Queued for generation':'Generation in progress');
+  indicator.innerHTML=waiting?waitingDots:'<i class="spinner" aria-hidden="true"></i>';
+ }
+ indicator.hidden=!!view.error||status==='cancelled'||status==='error';
  paintFrame(view.id);
  const pixels=$('.watchPixels',box);
  if(!imagePreviewProtocol&&view.id===active&&previewAvailable){pixels.src='/preview?t='+Date.now();pixels.hidden=false;}

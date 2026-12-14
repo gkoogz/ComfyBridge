@@ -49,6 +49,13 @@ const assert=require('node:assert/strict'),path=require('node:path');
  await p.evaluate(()=>{jobs=[{id:'live-job',kind:'image',status:'running'}];active='live-job';imagePreviewProtocol=true;selectLiveGeneration('live-job');});
  assert.equal(await p.locator('#carousel .inflightThumb').getAttribute('aria-current'),'true');
  assert.equal(await p.locator('#carousel [aria-current=true]').count(),1);
+ await p.locator('#carousel [data-media=three]').click();
+ await p.evaluate(()=>{Object.assign(library.find(j=>j.id==='three'),{width:1200,height:800});});
+ await p.getByRole('button',{name:'View in Library',exact:true}).click();
+ assert.equal(await p.locator('#viewer').getAttribute('data-id'),'three');
+ const selectedTile=p.locator('.libraryitem[data-media=three]');
+ await selectedTile.locator('img').evaluate(img=>img.decode());
+ assert.equal(await selectedTile.evaluate(el=>getComputedStyle(el).getPropertyValue('--thumb-ratio')),'1.5');
  assert.deepEqual(errors,[]);console.log('Ratings, clear selection, both surfaces, player geometry, edge-tap paging without chevrons and stationary-media back swipe passed.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
