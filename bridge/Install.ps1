@@ -29,7 +29,7 @@ foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'desktop-a
     $files[(Join-Path $target ('desktop-assets/' + $file.Name))] = $file.FullName
 }
 if (-not $hasConfig) { $files[$config] = $newConfig }
-foreach ($node in 'comfybridge_eros_vsa','comfybridge_checkpoint') {
+foreach ($node in 'comfybridge_eros_vsa','comfybridge_checkpoint','comfybridge_warm') {
     $files[(Join-Path $studioRoot ('custom_nodes/' + $node + '/__init__.py'))] = Join-Path $PSScriptRoot ($node + '.py')
 }
 foreach ($source in $files.Values) {

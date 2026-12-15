@@ -58,6 +58,25 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         (root/'state.pt').write_bytes(b'placeholder: sampler roundtrip tested separately')
         gpu.atomic_json(root/'paused.json',dict(step=3,total=8))
 
+    async def test_adjacent_agents_verify_idle_without_purging_twice(self):
+        release = self.ns['release_for_chat']
+        self.assertTrue(await release(True))
+        self.assertEqual([p for p,_ in self.events], ['/queue','/system_stats','/queue'])
+        self.busy = True
+        self.assertFalse(await release(True))
+        self.assertNotIn('/free', [p for p,_ in self.events])
+
+    async def test_agent_fast_path_rechecks_memory_after_intervening_work(self):
+        original = self.ns['comfy']
+        async def occupied(path, data=None):
+            if path == '/system_stats':
+                return dict(devices=[dict(torch_vram_total=1024**3)])
+            return await original(path, data)
+        self.ns['comfy'] = occupied
+        with patch('asyncio.sleep'):
+            self.assertFalse(await self.ns['release_for_chat'](True))
+        self.assertIn(('/free',dict(unload_models=True,free_memory=True)),self.events)
+
     async def test_no_release_or_grant_while_unrelated_job_running(self):
         self.busy=True
         self.assertFalse(await self.ns['release_for_chat']())

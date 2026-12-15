@@ -10,5 +10,5 @@
         'image_models.py', 'setup_krea2.py', 'Setup-Chat.ps1', 'Setup-Remacri.ps1'
     )
     Setup = @('Install.ps1', 'WindowsFiles.psd1', 'config.json', 'AllowNetwork.ps1',
-              'comfybridge_eros_vsa.py', 'comfybridge_checkpoint.py')
+              'comfybridge_eros_vsa.py', 'comfybridge_checkpoint.py', 'comfybridge_warm.py')
 }

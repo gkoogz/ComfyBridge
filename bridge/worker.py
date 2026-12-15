@@ -82,6 +82,7 @@ PREVIEW = None
 PREVIEW_JOB = None
 PREVIEW_REV = 0
 PREVIEW_CHANGE = None
+RENDER_DONE = None
 SESSION = None
 AGENTS = None
 OWNED = adopt(DATA, ROOT)
@@ -128,6 +129,7 @@ async def ensure_comfy():
 def launch_comfy():
     env = os.environ.copy()
     env['COMFYBRIDGE_DATA'] = str(DATA)
+    env['COMFYBRIDGE_WARM'] = '1'
     hip = str(ROOT / 'rocm/6.4')
     env.update(HIP_PATH=hip, HIP_PATH_64=hip, MIOPEN_FIND_MODE='2', MIOPEN_LOG_LEVEL='3',
                TORCH_BACKENDS_CUDNN_ENABLED='0', TORCH_BACKENDS_CUDNN_BENCHMARK='0',
@@ -170,7 +172,7 @@ async def _ensure_comfy():
     state = gpu.chat_state(DATA)
     if state.get('gpu') or gpu.granted(DATA,state.get('active')):
         raise RendererUnavailable('waiting for chat to release the GPU')
-    nodes = ('comfybridge_eros_vsa','comfybridge_checkpoint')
+    nodes = ('comfybridge_eros_vsa','comfybridge_checkpoint','comfybridge_warm')
     revision = hashlib.sha256(b''.join(p.read_bytes() for name in nodes
         if (p := ROOT/'custom_nodes'/name/'__init__.py').is_file())).hexdigest()
     marker = DATA/'comfy-node-version.json'
@@ -331,6 +333,10 @@ async def websocket():
                             executing=d.get('prompt_id')
                         if not ACTIVE or d.get('prompt_id') != ACTIVE:
                             continue
+                        # Sent after ComfyUI commits history. A wakeup is only a hint,
+                        # never confirmation that the output has been saved.
+                        if event['type']=='executing' and d.get('node') is None and RENDER_DONE is not None:
+                            RENDER_DONE.set()
                         if event['type']=='execution_error' and d.get('exception_type','').endswith('ComfyBridgeCheckpointPaused'):
                             HANDOFF_STAGE[ACTIVE]='Checkpoint saved · paused for chat'
                             continue
@@ -401,7 +407,7 @@ async def collect(job, entry):
     DB.commit()
 
 
-async def release_for_chat():
+async def release_for_chat(consecutive_agent=False):
     """Release only an idle renderer; never interrupt a forward pass or other work."""
     global OWNED
     async with COMFY_START_LOCK:
@@ -414,16 +420,23 @@ async def release_for_chat():
             return False
         if q['queue_running'] or q['queue_pending']:
             return False
+        def released(stats):
+            devices = stats.get('devices', [])
+            return bool(devices) and all(d.get('torch_vram_total', float('inf')) < 512*1024**2 for d in devices)
+
+        # OpenCode's router already retains the selected model. Avoid a second
+        # purge between turns only after checking the renderer is still clear.
+        if consecutive_agent and released(await comfy('/system_stats')):
+            q = await comfy('/queue')
+            return not q['queue_running'] and not q['queue_pending']
         # Cooperatively empty both execution and model caches. Do not terminate
         # ComfyUI: a different client could submit work after our queue check.
         # Comfy processes /free between executions, then we verify release.
         await comfy('/free', dict(unload_models=True, free_memory=True))
         await asyncio.sleep(2)
         stats = await comfy('/system_stats')
-        devices = stats.get('devices', [])
         q=await comfy('/queue')
-        return (not q['queue_running'] and not q['queue_pending'] and bool(devices)
-                and all(d.get('torch_vram_total', float('inf')) < 512*1024**2 for d in devices))
+        return not q['queue_running'] and not q['queue_pending'] and released(stats)
 
 
 async def chat_window(job=None):
@@ -487,7 +500,7 @@ async def resume_checkpoint(j, graph):
     previous=float(rows('SELECT progress FROM jobs WHERE id=?',(j['id'],))[0]['progress'] or 0)
     TRACKER=Progress(j['kind'],graph,json.loads(j['settings']))
     TRACKER.last=min(.99,previous)
-    await comfy('/prompt', dict(prompt=graph, client_id=CLIENT, prompt_id=j['id']))
+    await comfy('/prompt', dict(prompt=graph, client_id=CLIENT, prompt_id=j['id'], extra_data={'comfybridge_warm': True}))
     update(j['id'], status='running')
     HANDOFF_STAGE.pop(j['id'], None)
     return True
@@ -508,7 +521,8 @@ def verify_checkpoint_output(path, settings):
 
 
 async def run_jobs():
-    global ACTIVE, PREVIEW, TRACKER, AGENTS
+    global ACTIVE, PREVIEW, TRACKER, AGENTS, RENDER_DONE
+    consecutive_agent = False
     if AGENTS is None:
         AGENTS = agent.AgentQueue(DB, agent.Service(SESSION), DATA)
     while True:
@@ -520,6 +534,7 @@ async def run_jobs():
                 AGENTS.recovered = True
         jobs = rows(f"SELECT * FROM jobs WHERE {LIVE_JOBS} ORDER BY rowid LIMIT 1")
         if not jobs:
+            consecutive_agent = False
             ACTIVE = None
             try:
                 if gpu.wants_chat(DATA):
@@ -534,9 +549,11 @@ async def run_jobs():
             publish_preview(None, None)
             try:
                 if j['status'] == 'pending' and gpu.wants_chat(DATA):
+                    consecutive_agent = False
                     if not await chat_window(j['id']):
                         continue
-                await AGENTS.run(j, release_for_chat)
+                await AGENTS.run(j, lambda: release_for_chat(consecutive_agent))
+                consecutive_agent = AGENTS.status(j['id']) == 'complete'
             except sqlite3.Error:
                 logging.exception('Agent queue storage is busy. Retrying.')
                 await asyncio.sleep(3)
@@ -549,6 +566,8 @@ async def run_jobs():
             finally:
                 ACTIVE = None
             continue
+        consecutive_agent = False
+        RENDER_DONE = asyncio.Event()
         if PREVIEW_JOB != j['id']:
             publish_preview(j['id'], None)
         try:
@@ -614,7 +633,7 @@ async def run_jobs():
                     gpu.check_assets(DATA,j['id'],ROOT,graph)
                 DB.execute('INSERT OR REPLACE INTO generation_graphs VALUES(?,?)', (j['id'],json.dumps(graph)))
                 DB.commit()
-                await comfy('/prompt', dict(prompt=graph, client_id=CLIENT, prompt_id=j['id']))
+                await comfy('/prompt', dict(prompt=graph, client_id=CLIENT, prompt_id=j['id'], extra_data={'comfybridge_warm': True}))
                 update(j['id'], status='running')
                 if j['batch'] in STOPPING:
                     await cancel_submitted(j['batch'])
@@ -715,7 +734,11 @@ async def run_jobs():
                         update(j['id'], status='cancelled' if stopping else 'error',
                                error='' if stopping else 'Multiple saved outputs need review before this job can restart.')
                     break
-                await asyncio.sleep(2)
+                try:
+                    await asyncio.wait_for(RENDER_DONE.wait(), timeout=2)
+                    RENDER_DONE.clear()
+                except asyncio.TimeoutError:
+                    pass  # Keep reconciling history even when the websocket is offline.
         except InterruptedError:
             update(j['id'],status='cancelled')
         except (ValueError, OSError, sqlite3.Error, aiohttp.ClientError, asyncio.TimeoutError) as e:
@@ -1034,7 +1057,7 @@ async def api(request):
                     j['etaSeconds']=None
                 else:
                     j['progress'],j['current_node']=TRACKER.sample()
-        return web.json_response(dict(protocol=20,build='0.1.0-beta.161',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
+        return web.json_response(dict(protocol=20,build='0.1.0-beta.162',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
     if path.startswith('preview/'):
         job=str(uuid.UUID(path[8:]))
         after=int(request.query.get('after','-1'))

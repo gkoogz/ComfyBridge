@@ -1,6 +1,6 @@
 # ComfyBridge
 
-**[Open the beta 161 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.161)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.161/ComfyBridge-0.1.0-beta.161.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.161/ComfyBridge-Setup-0.1.0-beta.161.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
+**[Open the beta 162 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.162)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.162/ComfyBridge-0.1.0-beta.162.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.162/ComfyBridge-Setup-0.1.0-beta.162.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
 
 <img src="artwork/comfybridge.png" width="128" alt="ComfyBridge white cube and play icon on black">
 
@@ -9,6 +9,8 @@ An Android remote for an existing Windows ComfyUI installation. The phone edits 
 **Local project:** this PC's canonical checkout is `E:\ComfyBridge`. Source, builds, installed app data, local LLMs and archived work are consolidated there. See [the local folder map](docs/local-layout.md) for private-data exclusions, compatibility links and external ComfyUI dependencies. Run `Start-ComfyBridge.ps1` to open the installed PC panel.
 
 **Working on the project:** agents and contributors should start with [AGENTS.md](AGENTS.md) for the code map, build/test commands, live queue preservation and delivery instructions.
+
+**Beta 162** reuses matching model, LoRA and conditioning work across queued images and videos. Consecutive Agent turns skip redundant renderer cleanup when memory is already clear. See [queue reuse](docs/queue-reuse.md).
 
 **Beta 161** restores missing feed weights from cached likes and collections and protects them during daily sync.
 
@@ -338,7 +340,7 @@ See [beta verification and remaining device tests](docs/BETA-TESTING.md). APK si
 
 ### Generation recovery (beta 37)
 
-Bridge-owned ComfyUI uses `--cache-none` to release consumed node outputs instead of retaining large encoder models in RAM. Nodes reload when needed on later generations; this trades cache reuse for lower memory pressure. Eros attention checks cancellation inside its tile loops. If an explicit Stop or Skip remains stuck for two minutes, the bridge recycles only its own ComfyUI process, only when every active ComfyUI job is targeted and no other ComfyUI work is queued. Remaining bridge batches are preserved. Ten minutes without a node/step event produces a progress warning, not an automatic cancellation. Updated custom-node code is loaded at an idle boundary; running work is never restarted for an update.
+Bridge-owned ComfyUI uses `--cache-none` with [selective reuse](docs/queue-reuse.md) for consecutive jobs. Standalone text encoders and decoded media are excluded. Eros attention checks cancellation inside its tile loops. If an explicit Stop or Skip remains stuck for two minutes, the bridge recycles only its own ComfyUI process, only when every active ComfyUI job is targeted and no other ComfyUI work is queued. Remaining bridge batches are preserved. Ten minutes without a node/step event produces a progress warning, not an automatic cancellation. Updated custom-node code is loaded at an idle boundary; running work is never restarted for an update.
 
 Chat replies display plain text, with proposed prompts in separate copyable bubbles. Conversations automatically reset on the next chat access after two hours without sending or editing; background polling does not extend the timer. Active replies are protected and completion refreshes the timer. Unsent drafts and Notepad text are preserved.
 

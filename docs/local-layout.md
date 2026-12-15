@@ -56,7 +56,7 @@ up; back up the canonical root once.
 
 **`E:\ComfyUI-Zluda` remains the renderer installation.** Its Python environment,
 image/video weights, LoRAs, workflows, uploaded generation inputs and generated
-media stay there. The two `comfybridge_*` custom-node folders are integration
+media stay there. The three `comfybridge_*` custom-node folders are integration
 files installed into ComfyUI. Moving these assets would break existing source
 and output references. The ComfyBridge databases retain those references.
 

@@ -27,7 +27,7 @@
 | Shared settings, notes, history and desktop workspace | `bridge/studio.py` |
 | Agent and OpenCode | `bridge/opencode_agent.py`, `opencode-gate.mjs`, `link_opencode.py`, `worker.py`, `android/assets/agent.js`, `agent.css`, [setup and boundaries](docs/opencode-agent.md) |
 | Chat and Quick edit | `bridge/chat.py`, `quick_edit.py`; `android/assets/chat.js`, `chat-format.js`, `quick-edit.js` |
-| GPU handoff, pause checkpoints and cancellation | `bridge/gpu_handoff.py`, `comfybridge_checkpoint.py`, `comfybridge_eros_vsa.py`, `cancel_recovery.py`, `handoff.py` |
+| GPU handoff, pause checkpoints and cancellation | `bridge/gpu_handoff.py`, `comfybridge_checkpoint.py`, `comfybridge_eros_vsa.py`, `comfybridge_warm.py`, [queue reuse](docs/queue-reuse.md), `cancel_recovery.py`, `handoff.py` |
 | Inputs, reproducible recipes and ancestry | `bridge/recipes.py`, `provenance.py`, `extension.py` |
 | Live result selection, previews and completed playback | `android/assets/live-image.js`, `app.js`, `gallery.js`, `gallery.css` |
 | Model listing catalogue and sample galleries | `bridge/model_library.py`, `model_gallery.py`, `model_downloads.py`; `android/assets/model-browser.js`, `model-cache.js` and CSS |

@@ -76,7 +76,10 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
                 async def comfy(path):
                     return {'queue_running':[[0,'ours']] if busy else [],'queue_pending':[]}
                 def kill(args,**kwargs):kills.append(args);return types.SimpleNamespace(returncode=0)
-                def launch(args,**kwargs):launches.append(args);return types.SimpleNamespace(pid=456,poll=lambda:None)
+                def launch(args,**kwargs):
+                    self.assertEqual(kwargs['env']['COMFYBRIDGE_WARM'], '1')
+                    launches.append(args)
+                    return types.SimpleNamespace(pid=456,poll=lambda:None)
                 async def immediate(_):pass
                 ns=dict(ROOT=root,DATA=root,Path=Path,gpu=gpu_handoff,COMFY="http://127.0.0.1:8188",urlsplit=urlsplit,has_local_listener=lambda port:False,OWNED=types.SimpleNamespace(pid=123,poll=lambda:None) if owned else None,
                         hashlib=hashlib,json=json,os=os,comfy=comfy,asyncio=asyncio,aiohttp=aiohttp,

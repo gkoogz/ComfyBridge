@@ -475,8 +475,47 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.runner=asyncio.create_task(w.run_jobs());await self.wait_done(4)
         values=[x['prompt']['3']['inputs']['seed'] for x in self.accepted.values()]
         self.assertEqual(values,list(range(int(self.settings['seed']),int(self.settings['seed'])+4)))
+        self.assertTrue(all(x['extra_data']['comfybridge_warm'] for x in self.accepted.values()))
         self.assertEqual(len(w.rows('SELECT * FROM media')),4)
         self.assertTrue(all('ComfyBridge/' in x['prompt']['9']['inputs']['filename_prefix'] for x in self.accepted.values()))
+
+    async def test_agent_fast_path_resets_after_a_render(self):
+        from unittest.mock import AsyncMock, patch
+        queue = w.agent.AgentQueue(w.DB, w.agent.Service(None, w.DATA/'no-real-service'), w.DATA)
+        queue.recovered = True
+        async def run(row, release):
+            self.assertTrue(await release())
+            queue.set(row['id'],status='complete')
+        queue.run = run
+        release = AsyncMock(return_value=True)
+        with patch.object(w,'AGENTS',queue), patch.object(w,'release_for_chat',release):
+            queue.insert(str(uuid.uuid4()),{},'phone')
+            queue.insert(str(uuid.uuid4()),{},'phone')
+            await self.submit()
+            queue.insert(str(uuid.uuid4()),{},'phone')
+            self.runner = asyncio.create_task(w.run_jobs())
+            await self.wait_done(4)
+            self.assertEqual([c.args[0] for c in release.await_args_list], [False,True,False])
+
+    async def test_render_done_wakes_history_poll_without_marking_complete(self):
+        self.complete = False
+        _, result = await self.submit()
+        job = result['ids'][0]
+        self.runner = asyncio.create_task(w.run_jobs())
+        for _ in range(100):
+            if any(path=='/queue' for path,_ in self.calls):
+                break
+            await asyncio.sleep(.01)
+        def polls():
+            return sum(path=='/history/'+job for path,_ in self.calls)
+        self.assertEqual(polls(),1)
+        w.RENDER_DONE.set()
+        for _ in range(50):
+            if polls()>1:
+                break
+            await asyncio.sleep(.01)
+        self.assertEqual(polls(),2)
+        self.assertEqual(w.rows('SELECT status FROM jobs')[0]['status'],'running')
 
     async def test_idempotent_retry(self):
         payload=dict(kind='image',count=4,settings=self.settings,requestId=str(uuid.uuid4()))
