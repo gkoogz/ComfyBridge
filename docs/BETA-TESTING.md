@@ -46,7 +46,7 @@ To repeat the core checks, install a debug build on a paired phone with a cached
 ## Beta 4 local media
 
 - Transferred a real generated H.264 MP4 from the existing PC library over the paired Windscribe address. The Android private file matched the PC SHA-256. After disconnecting the bridge, tapping the video in Library started native Android playback; the media service reported decoded frames.
-- The on-device isolated storage test (**tests/Test-MediaShelf.ps1**) checks a 101-item mixed image/video manifest, archive inclusion, complete older-item transfer, rejection of a truncated replacement, changed/deleted/missing-row protection, persistence after reopening the database, explicit removal, and a camera-roll export whose bytes match the protected original.
+- The on-device isolated storage test (**tests/Test-MediaShelf.ps1**) checks a 501-item mixed image/video manifest, archive inclusion, complete older-item transfer, rejection of a truncated replacement, changed/deleted/missing-row protection, persistence after reopening the database, explicit removal, and a camera-roll export whose bytes match the protected original.
 - Eleven worker integration tests passed, including edit, delete, archive and authentication checks against the media index. The old generation worker can continue rendering during installation.
 
 ## Beta 3 connection repair

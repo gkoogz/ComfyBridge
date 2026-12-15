@@ -17,6 +17,7 @@ import java.util.*;
 
 /** Only full, hash-verified files become visible. Index changes never remove a local original. */
 final class MediaShelf {
+ static final int PREFETCH_LIMIT=500;
  interface Network { HttpURLConnection open(String path) throws Exception; }
  final File dir; final SQLiteDatabase db; final Network net;
  interface DownloadGuard { boolean allowed(); void connection(HttpURLConnection conn); }
@@ -34,7 +35,7 @@ final class MediaShelf {
   JSONObject j=new JSONObject(c.getString(0));String local=c.getString(1);
   boolean here=!local.isEmpty()&&file(j.getString("id"),local).isFile();
   String state=j.getString("source");boolean recent=c.getInt(2)!=0;
-  String warning=!here?"":state.equals("missing")?"missing":state.equals("unavailable")?"":!local.equals(j.optString("sha256"))?"changed":!recent?"older":"";
+  String warning=!here?"":state.equals("missing")?"missing":state.equals("unavailable")?"":!local.equals(j.optString("sha256"))?"changed":"";
   return j.put("local",here?local:"").put("recent",recent).put("warning",warning);
  }
  JSONObject get(String id)throws Exception{if(!idOK(id))throw new IOException("Invalid media ID.");try(Cursor c=db.rawQuery("SELECT meta,local,recent FROM items WHERE id=?",new String[]{id})){if(!c.moveToFirst())throw new IOException("Item is not in the phone library.");return row(c);}}
@@ -51,7 +52,7 @@ final class MediaShelf {
    for(int i=0;i<all.length();i++){JSONObject j=all.getJSONObject(i);String id=j.getString("id"),state=j.getString("source");
     if(!idOK(id)||!present.add(id)||!Arrays.asList("available","missing","unavailable").contains(state))throw new IOException("Invalid PC media index.");
     if(state.equals("available")&&(!j.getString("sha256").matches("[0-9a-f]{64}")||j.getLong("size")<=0))throw new IOException("Invalid PC file details.");
-    int recent=(!state.equals("missing")&&count++<100)?1:0;
+    int recent=(!state.equals("missing")&&count++<PREFETCH_LIMIT)?1:0;
     db.execSQL("INSERT OR IGNORE INTO items(id,meta) VALUES(?,?)",new Object[]{id,j.toString()});
     db.execSQL("UPDATE items SET meta=?,recent=? WHERE id=?",new Object[]{j.toString(),recent,id});
    }
@@ -67,23 +68,22 @@ final class MediaShelf {
  }
  private Object fileLock(String id){return fileLocks.computeIfAbsent(id,key->new Object());}
  boolean inPrefetchWindow(String id)throws Exception{
-  JSONArray snapshot=snapshot();List<JSONObject> items=new ArrayList<>();
-  for(int i=0;i<snapshot.length();i++){JSONObject j=snapshot.getJSONObject(i);if(!j.getString("source").equals("missing")||!j.getString("local").isEmpty())items.add(j);}
-  items.sort((a,b)->{int cmp=Double.compare(b.optDouble("created"),a.optDouble("created"));return cmp!=0?cmp:b.optString("id").compareTo(a.optString("id"));});
-  for(int i=0;i<Math.min(20,items.size());i++)if(items.get(i).getString("id").equals(id))return true;
-  return false;
+  // The manifest is ordered newest first. Reuse its rank instead of reading
+  // and sorting the entire phone library before every background transfer.
+  return get(id).getBoolean("recent");
  }
  JSONObject obtain(String id,boolean replace)throws Exception{return obtain(id,replace,null);}
  JSONObject obtain(String id,boolean replace,DownloadGuard guard)throws Exception{
   synchronized(fileLock(id)){return transfer(id,replace,guard);}
  }
  private JSONObject transfer(String id,boolean replace,DownloadGuard guard)throws Exception{
-  if(guard!=null&&(!guard.allowed()||!inPrefetchWindow(id)))throw new InterruptedIOException("Prefetch paused.");
-  JSONObject j=get(id);String local=j.getString("local");
+  JSONObject j=get(id);
+  if(guard!=null&&(!guard.allowed()||!j.getBoolean("recent")))throw new InterruptedIOException("Prefetch paused.");
+  String local=j.getString("local");
   if(!local.isEmpty()&&!replace)return j;
   if(!"available".equals(j.getString("source")))throw new IOException("The PC original is unavailable.");
   String expected=j.getString("sha256");if(expected.equals(local))return j;
-  long size=j.getLong("size");if(dir.getUsableSpace()-size<(guard==null?16L:128L)*1024*1024)throw new IOException("Phone storage is too low. Existing copies were kept.");
+  long size=j.getLong("size");if(dir.getUsableSpace()-size<(guard==null?16L:2048L)*1024*1024)throw new IOException("Phone storage is too low. Existing copies were kept.");
   File dest=file(id,expected),tmp=new File(dir,id+".partial");HttpURLConnection c=net.open("api/media/"+id);
   try{
    if(guard!=null){guard.connection(c);if(!guard.allowed())throw new InterruptedIOException("Prefetch paused.");}
@@ -106,7 +106,10 @@ final class MediaShelf {
  private void removeVersion(String id,String hash){File f=file(id,hash);f.delete();new File(f+".jpg").delete();}
  JSONObject discard(String id,String hash)throws Exception{
   synchronized(fileLock(id)){
-  JSONObject j=get(id);if(!hash.equals(j.getString("local"))||hash.isEmpty()||!Arrays.asList("older","missing").contains(j.getString("warning")))throw new IOException("Library changed. Review the copy again.");
+  JSONObject j=get(id);
+  boolean removable="missing".equals(j.getString("warning"))||
+    (!j.getBoolean("recent")&&"available".equals(j.getString("source"))&&hash.equals(j.optString("sha256")));
+  if(!hash.equals(j.getString("local"))||hash.isEmpty()||!removable)throw new IOException("Library changed. Review the copy again.");
   db.execSQL("UPDATE items SET local='' WHERE id=?",new Object[]{id});removeVersion(id,hash);return get(id);
   }
  }

@@ -31,6 +31,8 @@ async function syncShelf(force=false){
  }catch(e){if(epoch===session){shelfError=(window.Desktop?'Could not read the PC library: ':'Could not check phone copies: ')+e.message+(e.message.includes('404')?' Update the Windows bridge to beta 4.':'');nextSync=Date.now()+30000;showShelf();}}
  finally{syncing=false;ModelPreviews.wake();CivitaiBrowser.launchWarm();}
 }
+const SHELF_LIMIT=500;
+const shelfWindow=()=>library.filter(j=>j.source!=='missing').slice(0,SHELF_LIMIT);
 const prefetchRetry=new Map();let inventoryProbe=false,nextInventoryProbe=0,prefetchAfter=0;
 function prefetchVisibility(){window.Native?.prefetchEnabled?.(connected&&!document.hidden);if(document.hidden||!connected){ModelPreviews.pause();CivitaiBrowser.pauseMedia();}else {ModelPreviews.wake();CivitaiBrowser.launchWarm();}}
 document.addEventListener('visibilitychange',()=>{prefetchVisibility();if(!document.hidden){nextInventoryProbe=0;fillShelf();}});
@@ -44,17 +46,34 @@ async function checkNewMedia(){
 }
 async function fillShelf(){
  if(window.Desktop||filling||!connected||document.hidden||Date.now()<prefetchAfter)return;
- prefetchVisibility();filling=true;const session=epoch;let firstError='';
- const eligible=new Set(library.slice(0,20).map(j=>j.id));for(const id of prefetchRetry.keys())if(!eligible.has(id))prefetchRetry.delete(id);
+ prefetchVisibility();filling=true;const session=epoch;let firstError='',backfilled=0;
+ const eligible=new Set(shelfWindow().map(j=>j.id));for(const id of prefetchRetry.keys())if(!eligible.has(id))prefetchRetry.delete(id);
  try{while(connected&&epoch===session&&!document.hidden){
   // Re-evaluate after every file, so a just-finished generation jumps to the front.
-  const j=library.slice(0,20).find(j=>!j.local&&j.source==='available'&&(prefetchRetry.get(j.id)||0)<=Date.now());
+  const j=shelfWindow().find(j=>!j.local&&j.source==='available'&&(prefetchRetry.get(j.id)||0)<=Date.now());
   if(!j)break;
-  try{const saved=await fetchOriginal(j.id,true);if(epoch!==session)break;prefetchRetry.delete(j.id);updateItem(saved);}
+  try{const saved=await fetchOriginal(j.id,true);if(epoch!==session)break;prefetchRetry.delete(j.id);
+   // Only the local file changed. Avoid sorting and rebuilding the entire grid
+   // for each transfer, and preserve newer ratings or archive edits from sync.
+   const current=library.find(x=>x.id===j.id);
+   if(current&&current.sha256===saved.sha256&&current.source==='available'){
+    current.local=saved.local;
+    if(page==='library'){
+     if(viewerOpen())galleryDirty=true;
+     else {
+      const thumb=$('.libraryitem[data-media="'+j.id+'"] img');
+      if(thumb)thumb.src=media(j.id,true);
+     }
+    }else if($('#result')&&carouselItems().some(x=>x.id===j.id))renderResults();
+   }
+   // Leave room for Browse metadata and previews during a large first sync.
+   // The foreground inventory check continues the backfill every few seconds.
+   if(page==='browse'&&library.indexOf(j)>=20&&++backfilled>=8)break;
+  }
   catch(e){if(document.hidden||epoch!==session||/paused/i.test(e.message))break;prefetchRetry.set(j.id,Date.now()+30000);
    firstError=e.message;if(/storage|space/i.test(firstError)){prefetchAfter=Date.now()+30000;break;}
   }
- }}finally{filling=false;ModelPreviews.wake();if(firstError&&epoch===session){shelfError='Recent downloads pending: '+firstError;nextSync=Math.min(nextSync,Date.now()+30000);showShelf();}}
+ }}finally{filling=false;ModelPreviews.wake();CivitaiBrowser.launchWarm();if(firstError&&epoch===session){shelfError='Recent downloads pending: '+firstError;nextSync=Math.min(nextSync,Date.now()+30000);showShelf();}}
 }
 function toast(text){$('#toast').textContent=text;$('#toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('#toast').classList.remove('show'),3800);}
 function persist(section=page){markEdited(section);scheduleBackup();clearTimeout(saveTimer);saveTimer=setTimeout(()=>{if(db){let t=db.transaction('data','readwrite');t.objectStore('data').put(state,'state');t.onerror=()=>toast(window.Desktop?'PC storage is full; settings could not be saved.':'Phone storage is full; settings could not be saved.');}},120);}
@@ -970,5 +989,5 @@ function renderCarousel(){
  refreshCarouselSelection();pruneFrames();
 }
 function duration(n){return Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0');}
-const warningText={changed:'The PC file changed. Your original phone copy is protected.',missing:'The PC file was deleted. Your phone copy is still here.',older:'Outside the newest 100. You can keep this copy, save it to the camera roll, or remove it from the app.'};
+const warningText={changed:'The PC file changed. Your original phone copy is protected.',missing:'The PC file was deleted. Your phone copy is still here.'};
 init().catch(e=>{$('#main').innerHTML='<div class="errorbox">'+(window.Desktop?'Desktop storage could not be opened: ':'Phone storage could not be opened: ')+esc(e.message)+'</div>';});

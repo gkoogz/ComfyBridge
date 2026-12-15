@@ -1,6 +1,6 @@
 # ComfyBridge
 
-**[Open the beta 162 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.162)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.162/ComfyBridge-0.1.0-beta.162.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.162/ComfyBridge-Setup-0.1.0-beta.162.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
+**[Open the beta 163 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.163)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.163/ComfyBridge-0.1.0-beta.163.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.163/ComfyBridge-Setup-0.1.0-beta.163.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
 
 <img src="artwork/comfybridge.png" width="128" alt="ComfyBridge white cube and play icon on black">
 
@@ -9,6 +9,8 @@ An Android remote for an existing Windows ComfyUI installation. The phone edits 
 **Local project:** this PC's canonical checkout is `E:\ComfyBridge`. Source, builds, installed app data, local LLMs and archived work are consolidated there. See [the local folder map](docs/local-layout.md) for private-data exclusions, compatibility links and external ComfyUI dependencies. Run `Start-ComfyBridge.ps1` to open the installed PC panel.
 
 **Working on the project:** agents and contributors should start with [AGENTS.md](AGENTS.md) for the code map, build/test commands, live queue preservation and delivery instructions.
+
+**Beta 163** downloads the newest 500 Library originals on Android. Only changed or missing PC files trigger review.
 
 **Beta 162** reuses matching model, LoRA and conditioning work across queued images and videos. Consecutive Agent turns skip redundant renderer cleanup when memory is already clear. See [queue reuse](docs/queue-reuse.md).
 
@@ -252,11 +254,11 @@ Choose **Video length** or **Time to add** from 1–20 seconds. Changing FPS kee
 
 **Extend video** in Latest result, Library, or Archive opens the Video editor with the source resolution and FPS locked. Enter the number of new frames and describe what happens next. The PC uses the last five source frames as a motion guide, trims the overlap, and publishes a new joined clip. The original stays in the library. The original must still be available on the PC.
 
-The app starts fetching missing originals among the **newest 20 generated images and videos combined**, including archived items, as soon as it connects. This works from Bridge, Notepad, or any other screen, before visiting Library. New results are detected during foreground connection checks and join the front of the download list. Already-local originals are skipped. Only one automatic file downloads at a time; an item you open uses a separate transfer lane, and opening the same item shares its existing transfer. Automatic downloads stop when the app leaves the foreground and resume when it returns.
+The app starts fetching missing originals among the **newest 500 generated images and videos combined**, including archived items, as soon as it connects. This works from Bridge, Notepad, or any other screen, before visiting Library. New results are detected during foreground connection checks and join the front of the download list. Already-local originals are skipped. Only one automatic file downloads at a time; an item you open uses a separate transfer lane, and opening the same item shares its existing transfer. Automatic downloads stop when the app leaves the foreground and resume when it returns.
 
-**Library → Phone copies** shows how many of those newest items are ready. Open an older item while connected to fetch it on demand. Android plays videos from a complete private file after its size and SHA-256 match the PC; you can then play it or view an image offline, even after relaunching the app. A failed transfer or low storage leaves existing copies intact. Automatic downloads reserve at least 128 MiB of free space when starting each file.
+**Library → Phone copies** shows how many of those newest items are ready. Open an older item while connected to fetch it on demand. Android plays videos from a complete private file after its size and SHA-256 match the PC; you can then play it or view an image offline, even after relaunching the app. A failed transfer or low storage leaves existing copies intact. Automatic downloads reserve at least 2 GiB of free space when starting each file.
 
-The phone checks the PC on connection, about every five minutes while open, and when you tap **Check now**. **Library → Phone copies** lists files that changed or disappeared, plus older copies that have left the recent 100. They stay available until you decide. Tap one, choose **Save to camera roll** to export the existing bytes to **DCIM/ComfyBridge**, and optionally confirm replacement or removal. Keeping the private copy requires no action; protected or on-demand copies can temporarily take the total above 100. Archiving only changes where an item is displayed.
+The phone checks the PC on connection, about every five minutes while open, and when you tap **Check now**. **Library → Phone copies** lists files that changed or disappeared. Age alone never triggers a badge or banner. They stay available until you decide. Tap one, choose **Save to camera roll** to export the existing bytes to **DCIM/ComfyBridge**, and optionally confirm replacement or removal. Downloaded files stay on the phone even after leaving the newest 500. To remove one manually, open **Manage other downloads** under Phone copies. Archiving only changes where an item is displayed.
 
 ## Install the beta
 

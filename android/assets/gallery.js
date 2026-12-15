@@ -10,7 +10,7 @@ new MutationObserver(()=>{
  for(const [v,url] of playbackHandles)if(!v.isConnected){v.pause();v.removeAttribute('src');v.load();URL.revokeObjectURL(url);playbackHandles.delete(v);}
 }).observe(document.body,{childList:true,subtree:true});
 function renderLibrary(){
- const items=library.filter(j=>!!j.archived===archived),review=library.filter(j=>j.warning);
+ const items=library.filter(j=>!!j.archived===archived),review=library.filter(j=>warningText[j.warning]);
  const main=$('#main');
  if(!$('.librarygrid',main))main.innerHTML='<div class="collectionTools"><button id="archiveLink"></button><small></small><button id="shelfInfo" aria-label="Phone copies and sync status"></button></div><div class="librarygrid"></div>';
  $('#archiveLink').innerHTML=archived?backChevron+'Library':'Archive ›';
@@ -28,7 +28,7 @@ function renderLibrary(){
    const tile=old.get(j.id)||document.createElement('button');old.delete(j.id);
    tile.className='libraryitem';if(j.width>0&&j.height>0)tile.style.setProperty('--thumb-ratio',j.width/j.height);tile.dataset.media=j.id;tile.setAttribute('aria-label','Open '+j.kind);
    const key=JSON.stringify([media(j.id,true),j.warning,j.duration]);
-   if(tile.dataset.content!==key){tile.dataset.content=key;tile.innerHTML=(media(j.id,true)?'<img loading="lazy" alt="" src="'+media(j.id,true)+'">':'<small>On PC</small>')+(j.kind==='video'?'<span class="videoBadge">▶ '+duration(j.duration)+'</span>':'')+(j.warning?'<small class="copyBadge">Review</small>':'');}
+   if(tile.dataset.content!==key){tile.dataset.content=key;tile.innerHTML=(media(j.id,true)?'<img loading="lazy" alt="" src="'+media(j.id,true)+'">':'<small>On PC</small>')+(j.kind==='video'?'<span class="videoBadge">▶ '+duration(j.duration)+'</span>':'')+(warningText[j.warning]?'<small class="copyBadge">Review</small>':'');}
    const preview=$('img',tile);
    if(preview){
     preview.onload=null;
@@ -48,8 +48,22 @@ function renderLibrary(){
  }
  $('#archiveLink').onclick=()=>{archived=!archived;renderLibrary();$('#workspace').scrollTop=0;};
  $('#shelfInfo').onclick=()=>{
-  const recent=library.slice(0,20).filter(j=>j.source==='available');
-  openModal('Phone copies','<section class="card"><strong>'+recent.filter(j=>j.local).length+' / '+recent.length+' newest items on phone</strong><p>Missing files among the newest 20 images and videos download automatically while the app is open, on every screen. Older items download when opened. '+(connected?'PC files are checked for changes every five minutes.':'Offline · downloaded items still open.')+' Existing copies stay until you choose to remove them.</p>'+(shelfError?'<p class="warning">'+esc(shelfError)+'</p>':'')+'<button id="checkShelf" '+(connected?'':'disabled')+'>Check now</button></section>'+review.map(j=>'<button class="reviewItem" data-media="'+j.id+'">'+esc(j.kind)+' · '+esc(new Date(j.created*1000).toLocaleDateString())+'<small>'+esc(warningText[j.warning])+'</small></button>').join(''));
+  const recent=shelfWindow().filter(j=>j.source==='available');
+  const removable=library.filter(j=>j.local&&!j.recent&&j.source==='available'&&j.local===j.sha256&&!window.Desktop);
+  openModal('Phone copies','<section class="card"><strong>'+recent.filter(j=>j.local).length+' / '+recent.length+' newest items on phone</strong><p>The newest '+SHELF_LIMIT+' images and videos download automatically while the app is open and connected. Other items download when opened. '+(connected?'PC files are checked for changes every five minutes.':'Offline · downloaded items still open.')+' Existing copies stay until you choose to remove them.</p>'+(shelfError?'<p class="warning">'+esc(shelfError)+'</p>':'')+'<button id="checkShelf" '+(connected?'':'disabled')+'>Check now</button></section>'+review.map(j=>'<button class="reviewItem" data-media="'+j.id+'">'+esc(j.kind)+' · '+esc(new Date(j.created*1000).toLocaleDateString())+'<small>'+esc(warningText[j.warning])+'</small></button>').join(''));
+  if(removable.length){
+   const manage=document.createElement('details');
+   manage.innerHTML='<summary>Manage other downloads</summary>';
+   manage.ontoggle=()=>{
+    if(!manage.open||manage.children.length>1)return;
+    for(const j of removable){
+     const b=document.createElement('button');b.className='reviewItem';
+     b.textContent=(j.kind==='video'?'Video':'Image')+' · '+new Date(j.created*1000).toLocaleString();
+     b.onclick=()=>{closeModal();openMedia(j,true);};manage.append(b);
+    }
+   };
+   $('#modalBody').append(manage);
+  }
   $('#checkShelf').onclick=async()=>{await syncShelf(true);closeModal();toast(shelfError||'Phone copies checked');};wireMedia($('#modalBody'));
  };
  wireMedia(main);
@@ -300,7 +314,7 @@ function renderResults(){
  }else box.innerHTML='<small>Your next idea will appear here.</small>';
  renderCarousel();
 }
-function openMedia(item){
+function openMedia(item,manageCopy=false){
  const view=$('#viewer'),work=$('#workspace');if(viewerClosing)return;
  view.releaseFooter?.();view.releaseProvenance?.();$('video',view)?.pause();
  view.className='';view.hidden=false;work.inert=true;work.classList.add('behind');galleryDirty=false;
@@ -322,7 +336,7 @@ function openMedia(item){
  regenerate.type='button';regenerate.textContent='↗ Regenerate';
  regenerate.onclick=()=>restoreGeneration(current().job,regenerate,()=>stillHere()&&!viewerClosing);
  $('.viewerActions',view).append(regenerate);
- if(item.warning){const w=$('#mediaWarning');w.textContent=warningText[item.warning]+' ';const b=document.createElement('button');w.append(b);const replace=item.warning==='changed';b.textContent=replace?'Replace…':'Remove copy…';b.disabled=replace&&!connected;b.onclick=()=>{msg('Save to the camera roll first if you want to keep this version.');b.textContent=replace?'Confirm replacement':'Confirm removal';b.onclick=async()=>{b.disabled=true;try{const j=await local(replace?'replace':'drop',{id:item.id,local:item.local,sha256:item.sha256});updateItem(j);if(stillHere())closeViewer();}catch(e){msg(e.message);b.disabled=false;}};};}
+ if(warningText[item.warning]||manageCopy===true){const w=$('#mediaWarning');w.textContent=warningText[item.warning]?warningText[item.warning]+' ':'';const b=document.createElement('button');w.append(b);const replace=item.warning==='changed';b.textContent=replace?'Replace…':'Remove copy…';b.disabled=replace&&!connected;b.onclick=()=>{msg('Save to the camera roll first if you want to keep this version.');b.textContent=replace?'Confirm replacement':'Confirm removal';b.onclick=async()=>{b.disabled=true;try{const j=await local(replace?'replace':'drop',{id:item.id,local:item.local,sha256:item.sha256});updateItem(j);if(stillHere())closeViewer();}catch(e){msg(e.message);b.disabled=false;}};};}
  mountAsset($('.asset',view),item,true);initProvenance(view,item);
 }
 function closeViewer(immediate=false){

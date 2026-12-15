@@ -16,7 +16,7 @@ import java.util.*;
 public class MediaShelfProbe extends Instrumentation {
  @Override public void onCreate(Bundle b){super.onCreate(b);start();}
  @Override public void onStart(){Bundle report=new Bundle();int result=Activity.RESULT_OK;
-  try{exercise();prefetch();report.putString("checks","100 mixed originals, older on-demand, corrupt transfer, changed/missing retention, restart, camera-roll bytes, explicit removal; prefetch newest-20 cap, cached skip, pause cleanup, concurrent manual transfer and duplicate coalescing");}
+  try{exercise();prefetch();report.putString("checks","500 mixed originals, older on-demand, corrupt transfer, changed/missing retention, restart, camera-roll bytes, explicit removal; prefetch newest-500 cap, cached skip, pause cleanup, concurrent manual transfer and duplicate coalescing");}
   catch(Throwable e){result=Activity.RESULT_CANCELED;report.putString("error",e.toString());}
   finish(result,report);
  }
@@ -38,11 +38,11 @@ public class MediaShelfProbe extends Instrumentation {
    }};}
    public void connect(){}public void disconnect(){}public boolean usingProxy(){return false;}
   };};
-  MediaShelf m=new MediaShelf(root,net);JSONArray rows=new JSONArray();for(int n=0;n<25;n++)rows.put(fixture(n,bytes));
+  MediaShelf m=new MediaShelf(root,net);JSONArray rows=new JSONArray();for(int n=0;n<505;n++)rows.put(fixture(n,bytes));
   m.reconcile(new JSONObject().put("version",1).put("items",rows));
   MediaShelf.DownloadGuard guard=new MediaShelf.DownloadGuard(){public boolean allowed(){return allowed.get();}public void connection(HttpURLConnection c){}};
-  check(m.inPrefetchWindow(id(19))&&!m.inPrefetchWindow(id(20)),"only newest 20 including archived");
-  try{m.obtain(id(20),false,guard);throw new AssertionError("prefetched older item");}catch(InterruptedIOException ok){}
+  check(m.inPrefetchWindow(id(499))&&!m.inPrefetchWindow(id(500)),"only newest 500 including archived");
+  try{m.obtain(id(500),false,guard);throw new AssertionError("prefetched older item");}catch(InterruptedIOException ok){}
   allowed.set(false);try{m.obtain(id(0),false,guard);throw new AssertionError("prefetched while hidden");}catch(InterruptedIOException ok){}
   check(opened.get()==0,"hidden and older requests never open a socket");
   allowed.set(true);m.obtain(id(0),false,guard);m.obtain(id(0),false,guard);check(opened.get()==1,"cached original skipped");
@@ -54,7 +54,7 @@ public class MediaShelfProbe extends Instrumentation {
    java.util.concurrent.Future<JSONObject> background=threads.submit(()->m.obtain(id(2),false,guard));
    check(started.await(5,java.util.concurrent.TimeUnit.SECONDS),"prefetch started");
    java.util.concurrent.Future<JSONObject> duplicate=threads.submit(()->m.obtain(id(2),false));
-   java.util.concurrent.Future<JSONObject> manual=threads.submit(()->m.obtain(id(24),false));
+   java.util.concurrent.Future<JSONObject> manual=threads.submit(()->m.obtain(id(504),false));
    check(!manual.get(4,java.util.concurrent.TimeUnit.SECONDS).getString("local").isEmpty(),"older tap downloads independently");
    release.countDown();background.get(5,java.util.concurrent.TimeUnit.SECONDS);duplicate.get(5,java.util.concurrent.TimeUnit.SECONDS);
    check(opened.get()==5,"duplicate uses verified copy without second download");
@@ -67,12 +67,16 @@ public class MediaShelfProbe extends Instrumentation {
    public int getResponseCode(){return 200;}public InputStream getInputStream(){return new ByteArrayInputStream(wire[0]);}
    public void connect(){}public void disconnect(){}public boolean usingProxy(){return false;}
   };
-  MediaShelf m=new MediaShelf(root,net);JSONArray items=new JSONArray();for(int n=0;n<101;n++)items.put(fixture(n,original));
+  MediaShelf m=new MediaShelf(root,net);JSONArray items=new JSONArray();for(int n=0;n<501;n++)items.put(fixture(n,original));
   JSONObject index=new JSONObject().put("version",1).put("items",items);m.reconcile(index);
-  int recent=0;for(int i=0;i<101;i++)if(m.get(id(i)).getBoolean("recent"))recent++;
-  check(recent==100&&!m.get(id(100)).getBoolean("recent"),"mixed media shares one limit");
+  int recent=0;for(int i=0;i<501;i++)if(m.get(id(i)).getBoolean("recent"))recent++;
+  check(recent==500&&!m.get(id(500)).getBoolean("recent"),"mixed media shares one limit");
   String h=m.obtain(id(0),false).getString("local");check(!h.isEmpty(),"verified local copy");
-  check(m.obtain(id(100),false).getString("warning").equals("older"),"older transfer");
+  check(m.obtain(id(100),false).getString("warning").isEmpty(),"no age badge past 100");
+  JSONObject old=m.obtain(id(500),false);
+  check(old.getString("warning").isEmpty(),"no age badge outside automatic downloads");
+  m.discard(id(500),old.getString("local"));
+  check(m.get(id(500)).getString("local").isEmpty(),"explicit cleanup outside automatic downloads");
   items.put(0,fixture(0,replacement));m.reconcile(index);
   check(m.get(id(0)).getString("warning").equals("changed"),"changed warning");
   wire[0]=Arrays.copyOf(replacement,replacement.length-1);
