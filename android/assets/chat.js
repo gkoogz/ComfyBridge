@@ -1,6 +1,31 @@
 'use strict';
 let chat={snapshot:null,draft:'',edit:null,source:'',snap:1,send:null},chatKey='',chatBusy=false,chatSubmitting=false,chatDraftTimer,chatNext=0,chatError='';
 let chatComposerCollapsed=false;
+const draftLifetime=30*60*1000;
+let draftExpiryTimer;
+function checkChatDraft(){
+ clearTimeout(draftExpiryTimer);
+ if(!chat.draft)return;
+ const now=Date.now();
+ if(!chat.draftAt||chat.draftAt>now){chat.draftAt=now;storeChat();}
+ const remaining=chat.draftAt+draftLifetime-now;
+ if(remaining>0||chatSubmitting){
+  draftExpiryTimer=setTimeout(checkChatDraft,Math.max(remaining,1000));return;
+ }
+ // Never upload a blank edit on expiry: the PC might already have another device's draft.
+ chat.draft='';chat.source='';chat.edit=null;chat.conflict=false;chat.send=null;chat.touch=null;
+ if(chat.snapshot)chat.snapshot.draft='';
+ if($('#chatText'))$('#chatText').value='';
+ storeChat();sizeChat();paintChatStatus();
+}
+function touchChatDraft(){
+ if(!chat.draft||Date.now()-chat.draftAt<1000)return;
+ checkChatDraft();if(!chat.draft)return;
+ chat.draftAt=Date.now();
+ if(!chat.edit&&chat.snapshot)chat.touch=chat.snapshot.draft_revision;
+ storeChat();checkChatDraft();
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkChatDraft();});
 const chatShown=new Map();let chatAnimation=0,chatDragging=false,chatTimingAt=performance.now();
 async function loadChat(){
  const key='chat:'+(info().fingerprint||'local');if(key===chatKey)return;
@@ -8,11 +33,12 @@ async function loadChat(){
  chatKey=key;
  const saved=await new Promise(resolve=>{const r=db.transaction('data').objectStore('data').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>resolve(null);});
  chat=saved||{snapshot:null,draft:'',edit:null,source:'',snap:1,send:null};
- if(unsaved&&!chat.draft){chat.draft=unsaved.draft;chat.edit=unsaved.edit;chat.source=unsaved.source;}
+ if(unsaved&&!chat.draft){chat.draft=unsaved.draft;chat.edit=unsaved.edit;chat.source=unsaved.source;chat.draftAt=unsaved.draftAt;}
+ checkChatDraft();
  chatShown.clear();chatNext=0;if($('#chatText'))$('#chatText').value=chat.draft;
 }
 function storeChat(){if(!db)return;const tx=db.transaction('data','readwrite');tx.objectStore('data').put(chat,chatKey);tx.onerror=()=>{chatError='Could not save the chat on this device.';paintChatStatus();};}
-function chatChanged(){chat.edit=crypto.randomUUID();chat.send=null;chat.conflict=false;storeChat();clearTimeout(chatDraftTimer);chatDraftTimer=setTimeout(()=>syncChat(true),700);}
+function chatChanged(){chat.draftAt=Date.now();chat.touch=null;checkChatDraft();chat.edit=crypto.randomUUID();chat.send=null;chat.conflict=false;storeChat();clearTimeout(chatDraftTimer);chatDraftTimer=setTimeout(()=>syncChat(true),700);}
 function receiveChat(data,sentEdit=null){
  if(data.unchanged)return;
  if(chat.snapshot&&data.revision<chat.snapshot.revision)return;
@@ -29,7 +55,11 @@ function receiveChat(data,sentEdit=null){
   chat.send=null;
  }
  if(!chat.edit||(sentEdit&&sentEdit===chat.edit&&!data.draftConflict)){
+  const same=chat.draft===data.draft&&before?.draft_revision===data.draft_revision;
+  if(!same)chat.touch=null;
+  if(!same||data.draft_age!=null)chat.draftAt=Date.now()-1000*(data.draft_age||0);
   chat.draft=data.draft||'';chat.edit=null;
+  checkChatDraft();
   if($('#chatText')&&$('#chatText').value!==chat.draft)$('#chatText').value=chat.draft;
  }
  if(data.draftConflict){chat.conflict=true;chatError='Another device edited the draft. Your text is kept here; sending uses your text.';}
@@ -41,9 +71,14 @@ async function syncChat(force=false){
  chatBusy=true;const session=epoch;let sent=null;
  try{
   await loadChat();if(epoch!==session)return;
-  const initial=await api('studio/chat/state',{after:chat.snapshot?.revision});if(epoch!==session)return;receiveChat(initial);
+  checkChatDraft();
+  const query={after:chat.snapshot?.revision};
+  if(chat.touch!=null)Object.assign(query,{touchDraft:chat.touch,conversation:chat.snapshot.conversation});
+  const initial=await api('studio/chat/state',query);if(epoch!==session)return;
+  if(query.touchDraft===chat.touch)chat.touch=null;
+  receiveChat(initial);
   sent=chat.conflict?null:chat.edit;
-  const data=sent?await api('studio/chat/draft',{conversation:chat.snapshot.conversation,base:chat.snapshot.draft_revision,edit:sent,text:chat.draft}):await api('studio/chat/state',{after:chat.snapshot?.revision});
+  const data=sent?await api('studio/chat/draft',{conversation:chat.snapshot.conversation,base:chat.snapshot.draft_revision,edit:sent,text:chat.draft,draftAge:Math.floor((Date.now()-chat.draftAt)/1000)||0}):await api('studio/chat/state',{after:chat.snapshot?.revision});
   if(epoch!==session)return;
   chatError='';receiveChat(data,sent);
  }catch(e){if(epoch===session){chatError=e.message;paintChatStatus();}}
@@ -244,6 +279,7 @@ function mountChat(frame=$('#workspace')){
  const tray=document.createElement('section');tray.id='chatTray';tray.setAttribute('aria-label','Local AI chat');
  tray.innerHTML='<button id="chatGrab" role="slider" aria-label="Chat tray height" aria-valuemin="0" aria-valuemax="3" aria-valuenow="1"><span></span></button><div id="chatComposer"><textarea id="chatText" rows="1" maxlength="24000" placeholder="Chat about a prompt or idea…" aria-label="Message local AI"></textarea><div class="chatComposerButtons"><button id="chatNew" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg></button><button id="chatSend" aria-label="Send message"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span></button></div></div><small id="chatStatus" role="status"></small><div id="chatMessages" aria-label="Conversation, newest messages first"></div>';
  frame.append(tray);$('#chatText').value=chat.draft;
+ for(const event of ['pointerdown','focus','keydown','wheel','touchmove'])$('#chatText').addEventListener(event,touchChatDraft,{passive:true});
  $('#chatText').onpointerdown=expandChatComposer;$('#chatText').onfocus=expandChatComposer;
  $('#chatMessages').addEventListener('wheel',e=>{if(Math.abs(e.deltaY)>0)collapseChatComposer();},{passive:true});
  $('#chatText').oninput=()=>{chat.draft=$('#chatText').value;chatChanged();sizeChat();paintChatStatus();};

@@ -123,6 +123,12 @@ partial class Bridge {
                 await Until(async()=>await web.ExecuteScriptAsync("window.fixtureResult!==null")=="true","video streaming");
                 var result=await web.ExecuteScriptAsync("window.fixtureResult");
                 if(result!="\"passed\"")throw new Exception("Media test: "+result);
+                await web.ExecuteScriptAsync(@"openMedia({id:'3f59770998574a8c80c18ed7d02b5389',kind:'video',local:'hash',width:320,height:240,created:100});
+                    document.querySelector('#libraryFullscreen').click()");
+                await Until(async()=>app.beforeFullscreen.HasValue&&await web.ExecuteScriptAsync("!!document.querySelector('#viewer.libraryFullscreen video') && document.querySelector('#viewer').clientWidth===innerWidth")=="true","full screen Library video");
+                await web.ExecuteScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+                await Until(()=>Task.FromResult(!app.beforeFullscreen.HasValue&&app.monitor.Bounds==studioBounds),"exit Library full screen");
+                await web.ExecuteScriptAsync("closeViewer(true)");
                 await web.ExecuteScriptAsync(@"window.devicePreviewResult=null;(async()=>{
                     const originalFetch=window.fetch;
                     try{

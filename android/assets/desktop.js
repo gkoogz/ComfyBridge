@@ -187,8 +187,31 @@ function initDesktopSidebar(){
  },true);
 }
 
+function desktopLibraryFullscreen(view){
+ const toggle=document.createElement('button');toggle.id='libraryFullscreen';toggle.type='button';
+ $('.viewerTop',view).append(toggle);
+ const paint=()=>{
+  const on=view.classList.contains('libraryFullscreen');
+  toggle.title=on?'Exit full screen':'View full screen';toggle.setAttribute('aria-label',toggle.title);
+  toggle.innerHTML=resultIcon(on?'M10 14H4m6 0v6m0-6-7 7M14 10h6m-6 0V4m0 6 7-7':'M4 14v6h6M4 20l6-6M14 4h6v6m0-6-6 6');
+ };
+ view.toggleFullscreen=on=>{
+  view.classList.toggle('libraryFullscreen',on);view.classList.remove('quiet');view.scrollTop=0;paint();
+  desktopCall('imageFullscreen',{on}).catch(error=>{
+   view.classList.remove('libraryFullscreen');paint();toast(error.message);
+  });
+ };
+ toggle.onclick=()=>view.toggleFullscreen(!view.classList.contains('libraryFullscreen'));
+ paint();
+}
 function initDesktopResults(){
  const main=$('#main');
+ document.addEventListener('keydown',e=>{
+  const view=$('#viewer.libraryFullscreen');
+  if(e.key==='Escape'&&view&&!$('dialog[open]')){
+   e.preventDefault();e.stopImmediatePropagation();view.toggleFullscreen(false);
+  }
+ },true);
  main.addEventListener('wheel',e=>{
   const row=e.target.closest('#carousel,#latestPanel .foldSummary');
   if(!row||e.ctrlKey||e.shiftKey||!e.deltaY||Math.abs(e.deltaX)>=Math.abs(e.deltaY)||row.scrollWidth<=row.clientWidth)return;

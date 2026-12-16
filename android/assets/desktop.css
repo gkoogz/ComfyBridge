@@ -61,6 +61,16 @@
 .desktop #workspace.behind{transform:none;transition:none;z-index:0}
 .desktop #main{max-width:none}.desktop #workspace header{padding-left:16px}
 .desktop #latestPanel :is(#result,#carousel){width:auto;margin-inline:-21px}
+.desktop #libraryFullscreen{display:grid;place-items:center;margin-left:auto;width:40px;height:40px;min-height:40px}
+.desktop #libraryFullscreen svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.desktop #viewer .viewerActions .mediaRating button{height:34px;width:36px;min-height:34px;min-width:36px;padding:6px}
+.desktop #viewer.libraryFullscreen{inset:0;overflow:hidden;z-index:200}
+.desktop #viewer.libraryFullscreen .mediaHero{height:100dvh}
+.desktop #viewer.libraryFullscreen :is(.viewerFoot,.provenance,#viewerBack){display:none}
+.desktop #viewer.libraryFullscreen .mediaHero>.galleryAsset{height:100%}
+.desktop #viewer.libraryFullscreen .viewerTop{background:none;opacity:0;visibility:visible}
+.desktop #viewer.libraryFullscreen .viewerTop:is(:hover,:focus-within),.desktop #viewer.libraryFullscreen:has(.viewerTop button:hover) .viewerTop{opacity:1}
+.desktop #viewer.libraryFullscreen #libraryFullscreen{pointer-events:auto}
 .desktop #viewer{inset:var(--desktop-top) 0 0 var(--desktop-left);transition:none}
 .desktop #viewer .viewerActions{flex-wrap:wrap;gap:6px}.desktop #viewer .viewerActions button{font-size:12px;min-height:34px;padding:6px 10px}
 .desktop #modal{max-width:1000px;width:calc(100% - 40px);height:calc(100% - 70px);margin:auto;border:1px solid var(--line);border-radius:14px}

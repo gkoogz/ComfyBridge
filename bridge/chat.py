@@ -47,6 +47,10 @@ def database(data):
     ''')
     db.execute('INSERT OR IGNORE INTO chat_meta(id,conversation) VALUES(1,?)', (str(uuid.uuid4()),))
     quick_edit.prepare(db)
+    if 'draft_activity' not in {r[1] for r in db.execute('PRAGMA table_info(chat_meta)')}:
+        db.execute('ALTER TABLE chat_meta ADD COLUMN draft_activity REAL DEFAULT 0')
+        # Older clients never dated drafts. Give existing text one full grace period.
+        db.execute("UPDATE chat_meta SET draft_activity=? WHERE draft<>''", (time.time(),))
     if 'last_activity' not in {r[1] for r in db.execute('PRAGMA table_info(chat_meta)')}:
         db.execute('ALTER TABLE chat_meta ADD COLUMN last_activity REAL DEFAULT 0')
         db.execute('UPDATE chat_meta SET last_activity=COALESCE((SELECT MAX(created) FROM chat_messages),0)')
@@ -74,6 +78,8 @@ def snapshot(db, after=None):
     result['busy'] = row['status'] in BUSY
     if after == row['revision']:
         return dict(unchanged=True, busy=result['busy'], revision=row['revision'])
+    if row['draft']:
+        result['draft_age'] = max(0, int(time.time() - row['draft_activity']))
     result['messages'] = [dict(r) for r in db.execute('SELECT * FROM chat_messages ORDER BY created,rowid')]
     now=time.time()
     for item in result['messages']:
@@ -90,6 +96,8 @@ def expire_idle_chat(db, now=None):
     with db:
         db.execute('BEGIN IMMEDIATE')
         row=meta(db)
+        if row['draft'] and row['draft_activity'] and now-row['draft_activity']>=1800:
+            db.execute("UPDATE chat_meta SET draft='',draft_activity=0,draft_revision=draft_revision+1,revision=revision+1 WHERE id=1")
         if row['active'] or row['status'] in BUSY or now-row['last_activity']<7200:
             return
         if not db.execute('SELECT 1 FROM chat_messages LIMIT 1').fetchone():
@@ -151,6 +159,11 @@ def request(data, route, body, device, comfy, launch=True):
             return models(data)
         expire_idle_chat(db)
         if route == 'state':
+            # Polling alone never extends a draft. A stale client cannot touch a newer edit.
+            if 'touchDraft' in body:
+                with db:
+                    db.execute("UPDATE chat_meta SET draft_activity=?,revision=revision+1 WHERE id=1 AND conversation=? AND draft_revision=? AND draft<>''",
+                               (time.time(), body.get('conversation'), body['touchDraft']))
             row = meta(db)
             if launch and row['active'] and time.time() - row['runner_at'] > 15:
                 with db:
@@ -192,8 +205,10 @@ def request(data, route, body, device, comfy, launch=True):
                 result = snapshot(db)
                 result['draftConflict'] = True
                 return result
+            age = max(0, min(1800, int(body.get('draftAge', 0))))
             db.execute('''UPDATE chat_meta SET draft=?,draft_revision=draft_revision+1,draft_edit=?,
-                          draft_device=?,revision=revision+1 WHERE id=1''', (text, str(uuid.UUID(body['edit'])), device))
+                          draft_device=?,draft_activity=?,revision=revision+1 WHERE id=1''',
+                       (text, str(uuid.UUID(body['edit'])), device, time.time()-age))
         elif route == 'reset':
             db.execute('DELETE FROM chat_messages')
             editing=bool(quick_edit.get(db,row['active']))

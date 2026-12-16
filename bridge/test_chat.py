@@ -131,6 +131,24 @@ class ChatTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'already in progress'):
             self.send('A second simultaneous message')
 
+    @patch.object(chat.time,'time',return_value=10000)
+    def test_only_matching_draft_interaction_delays_expiry(self, clock):
+        self.send()
+        state=self.call('state')
+        draft=self.call('draft',dict(conversation=state['conversation'],base=state['draft_revision'],edit=str(uuid.uuid4()),text='Pending'))
+        clock.return_value+=1700
+        self.assertEqual(self.call('state')['draft_age'],1700)
+        touch=dict(conversation=state['conversation'],touchDraft=draft['draft_revision'])
+        self.assertEqual(self.call('state',touch)['draft_age'],0)
+        clock.return_value+=1799
+        self.assertEqual(self.call('state',dict(touch,touchDraft=0))['draft'],'Pending')
+        clock.return_value+=1
+        expired=self.call('state')
+        self.assertEqual(expired['draft'],'')
+        self.assertEqual(expired['draft_revision'],draft['draft_revision']+1)
+        self.assertEqual(expired['active'],state['active'])
+        self.assertEqual(len(expired['messages']),len(state['messages']))
+
     def test_draft_conflict_and_receipt(self):
         edit=str(uuid.uuid4())
         body=dict(conversation=self.state['conversation'],base=0,edit=edit,text='Phone one')
