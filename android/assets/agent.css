@@ -73,10 +73,19 @@ body[data-page=agent] #main{width:100%;padding:0;margin:0 auto;max-width:920px;f
 .agentEvent{font-size:12px;color:var(--muted);text-align:center}
 #agentStatus,.agentThread .agentControls button{font-size:12px}
 #agentStatus{color:var(--muted);margin:5px 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:18px}
-.agentCompose{flex:none;padding-bottom:max(12px,env(safe-area-inset-bottom));background:#000}
-.agentInput{border:1px solid #324148;border-radius:18px;overflow:hidden;background:#101619;padding:8px}
+.agentCompose{display:flex;flex-direction:column;min-height:0;padding-bottom:max(12px,env(safe-area-inset-bottom));background:#000}
+.agentInput{display:flex;flex-direction:column;border:1px solid #324148;border-radius:18px;overflow:hidden;background:#101619;padding:8px}
 .agentInput:focus-within{border-color:#659c89}
-#agentText{resize:none;min-height:46px;padding:5px 7px;background:none;border:none;outline:none;width:100%;line-height:1.45;font-size:16px;display:block}
+/* Preserve the original two-row height. On short screens let the field give way to Send. */
+#agentText{
+ field-sizing:content;min-height:59px;max-height:50vh;max-height:50dvh;overflow-y:auto;overscroll-behavior-y:contain;
+ resize:none;padding:5px 7px;background:none;border:none;outline:none;width:100%;line-height:1.45;font-size:16px;display:block
+}
+@media(max-height:470px){
+ #agentStream{padding-block:0}
+ #agentStatus{margin-block:2px}
+}
+#agentStatus,.agentControls{flex:none}
 .agentControls{gap:3px}
 .agentThread #agentMode,.agentThread #agentModel{min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;padding-inline:7px;color:var(--muted)}
 .agentThread #agentMode{color:var(--mint);max-width:36%}

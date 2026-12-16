@@ -64,6 +64,7 @@ const Agent=(()=>{
   $('#agentShade').hidden=!show||wide();
   document.body.classList.toggle('agentPinned',show&&wide());
   $('#hamburger').setAttribute('aria-expanded',String(show));
+  if(!nativeSizing&&hasPage())resize();
   if(show&&connected&&Date.now()>nextList)refreshList();
  }
  function layer(above){
@@ -525,8 +526,13 @@ const Agent=(()=>{
   if(!id)return;
   try{await api('stop',{batch:id});wake();poll();}catch(e){toast(e.message);}
  }
+ // Old WebViews need a fresh measurement when a draft changes or its lines rewrap.
+ const nativeSizing=CSS.supports('field-sizing','content');
  function resize(){
-  const input=$('#agentText');input.style.height='auto';input.style.height=Math.min(input.scrollHeight+3,180)+'px';buttons();
+  if(!nativeSizing){
+   const input=$('#agentText');input.style.height='auto';input.style.height=input.scrollHeight+'px';
+  }
+  buttons();
  }
  async function send(delivery='queue'){
   if(working||!connected)return;
@@ -599,6 +605,7 @@ const Agent=(()=>{
  }
  function returnChat(){
   $('#automationPage')?.remove();if($('.agentThread'))$('.agentThread').hidden=false;
+  if(!nativeSizing&&hasPage())resize();
  }
  function options(){
   if(!last)return newSession();

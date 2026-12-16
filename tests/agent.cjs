@@ -9,7 +9,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4500);
    await p.route('https://bridge.test/**',r=>r.fulfill({path:path.join(__dirname,'../android/assets',new URL(r.request().url()).pathname.slice(1)||'index.html')}));
    await p.addInitScript(d=>{
-    const config={paired:false,device:'pc',version:'0.1.0-beta.166'};
+    const config={paired:false,device:'pc',version:'0.1.0-beta.167'};
     if(!d){window.Native={configuration:()=>JSON.stringify(config),notificationRoute:()=>''};return;}
     window.Desktop=true;window.desktopConfiguration=config;
     const callbacks=[];window.chrome??={};window.chrome.webview={addEventListener:(n,cb)=>callbacks.push(cb),postMessage:m=>{
@@ -81,6 +81,42 @@ const assert=require('node:assert/strict'),path=require('node:path');
     return s.width>10&&Math.abs(s.left+s.right-b.left-b.right)<1.1&&Math.abs(s.top+s.bottom-b.top-b.bottom)<1.1;
    }),selector+' icon is off center');
    await centered('#agentSubmit');
+   const editor=p.locator('#agentText'),view=p.viewportSize();
+   const measure=()=>editor.evaluate(el=>({
+    height:el.clientHeight,overflow:el.scrollHeight-el.clientHeight,
+    send:document.getElementById('agentSubmit').getBoundingClientRect().bottom
+   }));
+   const initial=await measure();
+   assert.equal(initial.height,59);
+   await editor.fill('Line one');
+   await editor.press('Shift+Enter');
+   assert.deepEqual(await measure(),initial);
+   await editor.press('Shift+Enter');
+   assert((await measure()).height>initial.height);
+   await p.keyboard.insertText('Another line\n'.repeat(8));
+   const expanded=await measure();
+   assert(expanded.height>180&&expanded.height<view.height/2&&expanded.overflow===0);
+   await editor.fill('wrapped text '.repeat(250));
+   const full=await measure();
+   assert.equal(full.height,view.height/2);
+   assert(full.overflow>0&&full.send===initial.send);
+   assert(await editor.evaluate(el=>{el.scrollTop=30;return el.scrollTop===30;}));
+   await p.setViewportSize({...view,height:560});
+   await p.waitForFunction(()=>document.getElementById('agentText').clientHeight===280);
+   if(!desktop){
+    await p.setViewportSize({...view,height:333});
+    assert((await measure()).send<=333);
+   }
+   await p.setViewportSize(view);
+   await p.waitForFunction(()=>document.getElementById('agentText').clientHeight===innerHeight/2);
+   if(!desktop)await p.click('#hamburger');
+   await p.click('[data-agent-session=ses_other]');
+   assert.equal((await measure()).height,initial.height);
+   if(!desktop)await p.click('#hamburger');
+   await p.click('[data-agent-session=ses_first]');
+   assert.equal((await measure()).height,full.height);
+   await editor.selectText();await p.keyboard.press('Backspace');
+   assert.deepEqual(await measure(),initial);
    if(desktop){
     const columns=()=>p.evaluate(()=>['drawer','agentDrawer','workspace'].map(id=>{
      const el=document.getElementById(id),r=el.getBoundingClientRect();return [r.left,r.right,el.inert];
@@ -111,7 +147,9 @@ const assert=require('node:assert/strict'),path=require('node:path');
    await p.click('#agentTimers');await p.waitForSelector('[data-auto]');assert(!await p.locator('#modal').isVisible());await p.click('#backToChat');if(!desktop)await p.click('#hamburger');
    await p.click('#agentNew');await p.click('#newAgentForm button');
    await p.waitForFunction(()=>document.querySelector('#agentTitle').textContent==='New session');
-   await p.fill('#agentText','Make a neutral test');await p.click('#agentSubmit');await p.waitForSelector('[data-drop]');
+   await editor.fill('Make a neutral test\n'.repeat(35));await p.click('#agentSubmit');await p.waitForSelector('[data-drop]');
+   assert.equal(await editor.inputValue(),'');
+   assert.equal((await measure()).height,initial.height);
    assert.equal(await p.evaluate(()=>turns.length),1);await p.click('[data-drop]');
    assert(await p.evaluate(()=>cancelled[0]===turns[0].id));
    await p.click('#agentModel');await p.waitForSelector('#agentFloat [data-choice]');await p.keyboard.press('Escape');
