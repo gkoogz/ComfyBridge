@@ -192,11 +192,11 @@ async function heartbeat(){
 }
 function machinePulse(label){
  return '<div class="sectionline"><h2>Machine pulse</h2><span class="pill" id="liveLabel">'+label+'</span></div><div class="telemetry">'+
-  ['CPU','GPU','RAM','VRAM','SYSTEM COMMIT'].map((name,i)=>`<div class="metric" ${i===4?'style="grid-column:1/-1"':''}><label>${name}</label><strong id="m${i}">—</strong><small id="ms${i}">Waiting for bridge</small><div class="meter"><i id="mb${i}"></i></div></div>`).join('')+'</div>';
+  ['CPU','GPU','RAM','VRAM'].map((name,i)=>`<div class="metric"><label>${name}</label><strong id="m${i}">—</strong><small id="ms${i}">Waiting for bridge</small><div class="meter"><i id="mb${i}"></i></div></div>`).join('')+'</div>';
 }
 function initBridgeDrawer(){
  const panel=$('#drawerBridge');
- panel.innerHTML='<div id="pairFieldsHost"></div>'+machinePulse('OFFLINE')+bridgeActivityMarkup();
+ panel.innerHTML='<div id="pairFieldsHost"></div>'+machinePulse('OFFLINE')+'<div id="queueList"></div>';
  profileControls();
  renderBridge();
 }
@@ -874,7 +874,20 @@ async function poll(){
  }catch(e){if(current()){pollNote='Generation or library status unavailable: '+e.message;if(dashboard){queueProtocol=0;updateBridgeActivity(true);}}}
  finally{await metrics;if(current()&&metricsError)pollNote=[pollNote,metricsError].filter(Boolean).join(' ');pollBusy=false;notice();}
 }
-function showMetrics(m){const gb=v=>(v/1073741824).toFixed(1);const vals=m?[[m.cpu==null?'—':m.cpu.toFixed(0)+'%',m.cpuWatts==null?'Power unavailable':m.cpuWatts.toFixed(1)+' W',m.cpu],[m.gpu==null?'—':m.gpu.toFixed(0)+'%',m.gpuWatts==null?'HWiNFO unavailable':m.gpuWatts.toFixed(0)+' W',m.gpu],[gb(m.ramUsed)+' GB','of '+gb(m.ramTotal)+' GB',m.ramUsed/m.ramTotal*100],[m.vramUsed==null?'—':gb(m.vramUsed)+' GB','of '+gb(m.vramTotal)+' GB',m.vramUsed/m.vramTotal*100],[gb(m.commitUsed)+' GB','of '+gb(m.commitTotal)+' GB committed',m.commitUsed/m.commitTotal*100]]:Array.from({length:5},()=>['—','Waiting for bridge',0]);vals.forEach((v,i)=>{if($('#m'+i)){$('#m'+i).textContent=v[0];$('#ms'+i).textContent=v[1];$('#mb'+i).style.width=Math.max(0,Math.min(100,v[2]||0))+'%';}});}
+function showMetrics(m){
+ const gb=value=>(value/1073741824).toFixed(1);
+ const usage=(used,total)=>used==null||!total?['—','',0]:[gb(used),'/ '+gb(total)+' GB',used/total*100];
+ const vals=m?[
+  [m.cpu==null?'—':m.cpu.toFixed(0)+'%',m.cpuWatts==null?'':m.cpuWatts.toFixed(1)+' W',m.cpu],
+  [m.gpu==null?'—':m.gpu.toFixed(0)+'%',m.gpuWatts==null?'':m.gpuWatts.toFixed(0)+' W',m.gpu],
+  usage(m.ramUsed,m.ramTotal),usage(m.vramUsed,m.vramTotal)
+ ]:Array.from({length:4},()=>['—','',0]);
+ vals.forEach(([value,detail,percent],i)=>{
+  if(!$('#m'+i))return;
+  $('#m'+i).textContent=value;$('#ms'+i).textContent=detail;
+  $('#mb'+i).style.width=Math.max(0,Math.min(100,percent||0))+'%';
+ });
+}
 function updateProgress(){if(!$('#play'))return;
  const {pending:pendingJobs,job:j,running,pct,label}=queueProgress();
  const mine=pendingJobs.find(job=>job.kind===page&&job.owner===info().device);

@@ -95,11 +95,14 @@ const assert=require('node:assert/strict'),path=require('node:path');
     return {visible:rows.getBoundingClientRect().height,fourthBottom:fourth.getBoundingClientRect().bottom,
      bottom:rows.getBoundingClientRect().bottom,navTop:nav.getBoundingClientRect().top,navBottom:nav.getBoundingClientRect().bottom};
    });
-   assert(layout.visible===208,JSON.stringify({height,...layout}));
+   assert(layout.visible>=184,JSON.stringify({height,...layout}));
    assert(layout.fourthBottom<=layout.bottom+1&&layout.bottom<=layout.navTop,JSON.stringify({height,...layout}));
    assert.equal(layout.navBottom,height);
   }
   await p.setViewportSize({width:1440,height:900});
+  await p.locator('#desktopSetup').click();
+  assert(await p.locator('#queueList .queueRows').evaluate(rows=>rows.clientHeight>208),'Freed space should expand the queue beyond the old four-row limit');
+  await p.locator('#desktopSetup').click();
   await p.locator('#desktopBridge').evaluate(rail=>{rail.scrollTop=0;});
   if(process.env.DESKTOP_SHOT)await p.screenshot({path:process.env.DESKTOP_SHOT});
   await p.locator('#desktopPower').click();await p.waitForFunction(()=>document.querySelector('#desktopPower').getAttribute('aria-pressed')==='true');

@@ -28,7 +28,7 @@ async function startProfiles(id){if(profileLoad===id)return;profileLoad=id;profi
  scheduleBackup();syncSettings();syncNotes();
  }catch(e){retryProfiles=Date.now()+15000;profileMessage('PC backup unavailable: '+e.message);}finally{if(profileLoad===id)profileLoad=0;}}
 function profileControls(){
- const settings=document.createElement('button');settings.id='bridgeOptions';settings.textContent='Backups & notifications  ›';$('#drawerBridge').insertBefore(settings,$('#bridgeActivity'));
+ const settings=document.createElement('button');settings.id='bridgeOptions';settings.textContent='Backups & notifications  ›';$('#drawerBridge .sectionline').append(settings);
  settings.onclick=()=>{
  openModal('Backups & notifications','<section class="card"><h2>PC settings backup</h2><p id="backupStatus"></p><button id="backupNow">Save now</button> <button id="restoreFrom">Restore from a phone…</button> <button id="alerts">Generation notifications</button></section>');
  profileMessage(profileStatus||'Checking PC backups…');

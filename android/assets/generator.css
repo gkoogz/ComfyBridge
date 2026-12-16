@@ -178,4 +178,5 @@ body:is([data-page=image],[data-page=video]) .modeRow{margin:2px 0 7px}
 .foldLive .waitingDots{gap:2px}
 .foldLive .waitingDots i{width:3px;height:3px}
 @keyframes queueBounce{0%,50%,100%{transform:translateY(2px);opacity:.55}25%{transform:translateY(-3px);opacity:1}}
-@media(prefers-reduced-motion:reduce){.waitingDots i{animation:none}}
+/* Studio uses these three small pulses as a live queue status even when Windows transitions are off. */
+@media(prefers-reduced-motion:reduce){html:not(.desktop) .waitingDots i{animation:none}}

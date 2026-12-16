@@ -36,6 +36,13 @@ const path=require('node:path');
   });
   assert.equal(await page.locator('#bridgeActivity .progress span').innerText(),'Queue 2/6 · 37%');
   assert.equal(await page.locator('.connectionBadge').getAttribute('data-state'),'online');
+  assert.equal(await page.locator('.telemetry .metric').count(),4);
+  assert.equal(await page.locator('#queueList .historyCard #bridgeActivity').count(),1);
+  assert.equal(await page.locator('#queueList .foldToggle').innerText(),'PC Queue');
+  assert(await page.evaluate(()=>{
+   const badge=$('.connectionBadge').getBoundingClientRect(),button=$('#connect').getBoundingClientRect();
+   return Math.abs(badge.top+badge.height/2-button.top-button.height/2)<2&&button.left>=badge.right;
+  }));
   await page.locator('#bridgeOptions').click();
   assert.equal(await page.locator('#modalTitle').textContent(),'Backups & notifications');
   assert.equal(await page.locator('#modalClose .backChevron path').getAttribute('d'),'M15 5l-7 7 7 7');
@@ -66,7 +73,30 @@ const path=require('node:path');
   await page.evaluate(()=>{queueProtocol=16;rollingStopAll=true;updateBridgeActivity();});
   await page.locator('[data-action=all]').click();
   assert.deepEqual(await page.evaluate(()=>commands.at(-1)),{route:'studio/stop-all',data:{}});
-  for(const [width,height] of [[460,956],[360,640],[844,390]]){
+  await page.evaluate(()=>{
+   const now=Date.now()/1000;
+   jobs.push(...Array.from({length:9},(_,i)=>({id:'q'+i,kind:i===3?'agent':'image',status:'pending',batch:'q',owner:'one',created:now,ordinal:i+1,queuePosition:i+3,queueTotal:11})));
+   queueHistory.splice(1,0,...jobs.slice(1).map(({ordinal,queuePosition,...j})=>j));
+   queueReceipts.set('receipt',{id:'receipt',batch:'local',kind:'video',created:now+1,owner:'one',status:'pending'});
+   updateBridgeActivity();
+  });
+  const ids=()=>page.locator('#queueList .queueRows .jobElapsed').evaluateAll(nodes=>nodes.map(el=>el.dataset.clock));
+  assert.deepEqual((await ids()).slice(0,13),['receipt','q8','q7','q6','q5','q4','q3','q2','q1','q0','video1','done0','done1']);
+  assert.equal(await page.locator('#queueList .queueRows .waitingDots').count(),10);
+  assert.equal(await page.locator('#queueList .queueRows .jobSpinner').count(),1);
+  assert.equal(await page.evaluate(()=>queueProgress().job.id),'video1');
+  assert.equal(await page.locator('#bridgeCommands').getAttribute('data-job'),'video1');
+  assert(await page.evaluate(()=>{
+   const preview=$('#bridgePreview'),rows=$('#queueList .queueRows');
+   const top=preview.getBoundingClientRect().top;
+   rows.scrollTop=rows.scrollHeight;
+   const pinned=rows.scrollTop>0&&preview.getBoundingClientRect().top===top&&preview.getBoundingClientRect().bottom<=rows.getBoundingClientRect().top;
+   rows.scrollTop=0;return pinned;
+  }));
+  await page.locator('#queueList .foldToggle').click();
+  assert.deepEqual(await page.locator('#queueList .foldQueueRows .jobElapsed').evaluateAll(nodes=>nodes.map(el=>el.dataset.clock)),(await ids()).slice(0,11));
+  await page.locator('#queueList .foldToggle').click();
+  for(const [width,height] of [[460,956],[390,844],[320,680],[360,640],[844,390]]){
    await page.setViewportSize({width,height});
    const size=await page.evaluate(()=>{
     const rows=$('#queueList .queueRows'),outer=$('#drawerBridge');
@@ -76,6 +106,7 @@ const path=require('node:path');
      controlsTop:outer.getBoundingClientRect().top};
    });
    assert(size.scroll>0&&size.list>=52);
+   if(height>=844)assert(size.list>=5*46,JSON.stringify(size));
    assert(size.connect<=size.controlsTop&&size.queueBottom<=size.nav.top);
    assert(Math.abs(size.nav.bottom-height)<2);
    assert(size.navRows.every((top,i)=>i===0||top>size.navRows[i-1]));

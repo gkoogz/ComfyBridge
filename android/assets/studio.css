@@ -6,19 +6,42 @@
 .foldQueueCount{display:block;text-align:right;margin-top:4px}
 .historyCard .foldHead{min-height:35px}
 .historyCard .foldHead>small{font-size:11px}
-#bridgeActivity{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 10px;margin:3px 0 0}
-#bridgeCommands{display:flex;gap:6px}
-#bridgeCommands button{min-height:32px;padding:4px 9px;font-size:12px}
+/* Keep job controls and the live preview pinned outside both scrollable lists. */
+#queueList .foldHead{flex-wrap:wrap;gap:4px}
+#queueList .foldToggle{font-size:14px;flex:1 0 auto;white-space:nowrap}
+#queueList.hasJob .foldHead>small,#queueList:not(.hasJob) #bridgeCommands{display:none}
+#bridgeCommands{display:flex;gap:4px;margin-left:auto}
+@media(max-width:355px){
+ #queueList .foldToggle{font-size:13px;gap:4px}
+ #queueList #bridgeCommands button{padding-inline:4px}
+ #queueList .foldToggle:before{margin-inline:1px}
+ #queueList .jobInfo b small{display:none}
+}
+#bridgeCommands button{min-height:34px;padding:4px 6px;font-size:11px;border-radius:8px;white-space:nowrap}
 #bridgeCommands button:not(:disabled){color:var(--red)}
-#bridgeActivity>.row{flex-wrap:wrap;gap:4px}
-#bridgeActivity>.row>strong{font-size:13px}
-#bridgeCommands button{padding-inline:6px;font-size:11px}
-#activeTimer{display:block}
-#bridgeActivity .progress{margin:5px 0}
-.bridgeStage{font-size:12px;color:var(--muted)}
+#bridgeActivity{display:flex;gap:8px;align-items:center;margin:6px 0 8px}
+#bridgePreview .jobThumb{width:45px;height:56px;border-radius:7px}
+.bridgeDetails{flex:1;min-width:0}
+#bridgeActivity .progress{display:grid;place-items:center;height:auto;min-height:24px}
+#bridgeActivity .progress span{padding:4px;line-height:1.2;font-size:11px}
+.bridgeStage{font-size:11px;color:var(--muted);line-height:1.35;margin-top:3px}
+#activeTimer,#bridgeStage{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.queueJob .jobWaiting{position:relative;flex:none;width:19px;height:16px}
+.queueJob .waitingDots{gap:3px}
+.queueJob .waitingDots i{width:4px;height:4px}
 #drawer{display:flex;flex-direction:column;width:min(320px,88vw);padding:calc(12px + var(--status-inset)) 0 0;overflow:hidden}
 .drawerTop{padding:0 12px 8px;flex:none}
-.drawerHeading{display:flex;gap:8px;align-items:center;min-height:24px;margin-bottom:6px;font-size:13px}
+.drawerHeading{display:flex;gap:6px;align-items:center;min-height:24px;flex-wrap:wrap;font-size:13px}
+#drawerConnection:empty{display:none}
+#drawerConnection:not(:has(.stop)){order:2;width:100%}
+#drawerConnection:has(.stop){order:2;margin-left:auto}
+#drawerConnection #connect.stop{width:auto;min-height:36px;height:36px;padding:4px 10px;font-size:12px}
+.drawerHeading:has(.stop) #appVersion{margin-left:0}
+@media(max-width:355px){
+ .drawerHeading:has(.stop) .connectionBadge{padding-inline:6px;font-size:11px;gap:5px}
+ .drawerHeading:has(.stop) #appVersion{font-size:10px}
+ #drawerConnection #connect.stop{padding-inline:7px}
+}
 .connectionBadge{display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border:1px solid #58363f;border-radius:20px;color:#ffb2b5;background:#2e2027;font-size:12px;font-weight:650}
 .connectionBadge[data-state=online]{color:var(--mint);background:#17342b;border-color:#2b5747}
 .connectionBadge[data-state=connecting]{color:#ffcf94;background:#38291d;border-color:#584129}
@@ -26,25 +49,40 @@
 .connectionBadge[data-state=connecting] .dot{background:#ffbc74;box-shadow:0 0 0 3px #ffbc742a}
 .drawerHeading #appVersion{margin-left:auto;white-space:nowrap;font-size:11px}
 #drawer .connectbutton{margin:0;height:40px;min-height:40px;padding:6px 10px;border-radius:10px}
-#drawerBridge{flex:1;min-height:0;overflow:auto;overscroll-behavior-y:contain;padding:0 12px 8px;touch-action:pan-y pinch-zoom}
+#drawerBridge{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;overscroll-behavior-y:contain;padding:0 12px 8px;touch-action:pan-y pinch-zoom}
+#drawerBridge>*{flex:none}
+#drawerBridge #bridgeOptions{text-align:right;min-height:34px;padding:4px 0;font-size:12px}
+#drawerBridge .sectionline:has(#bridgeOptions:not([hidden])) #liveLabel{display:none}
 #drawerBridge .pairFields p,#drawerBridge .pairHost{margin:0 0 6px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 #drawerBridge .pairFields label{margin:7px 0 3px}
 #drawerBridge .pairFields input{padding:8px}
 #drawerBridge #pairError:not([hidden]){margin:6px 0;color:#ffd1d4;background:#39272c;padding:7px;border-radius:7px;font-size:12px}
 #drawerBridge #retryCatalog,#drawerBridge #changePair{width:100%;min-height:34px;padding:5px 7px;font-size:12px}
-#drawerBridge .sectionline{margin:6px 0}
-#drawerBridge .sectionline h2{font-size:15px}
+#drawerBridge .sectionline{margin:0 0 3px;gap:3px}
+#drawerBridge .sectionline h2{font-size:14px;margin:0}
 #drawerBridge .telemetry{gap:5px}
-#drawerBridge .metric{padding:4px 7px;border-radius:8px}
+#drawerBridge .metric{padding:4px 6px;border-radius:8px;display:grid;grid-template-columns:auto auto minmax(0,1fr);align-items:baseline;gap:0 4px}
 #drawerBridge .metric strong{font-size:16px}
 #drawerBridge .metric label{margin:0;font-size:9px}
-#drawerBridge .metric small{font-size:10px;margin:0 0 0 4px}
-#drawerBridge .metric .meter{margin-top:3px}
+#drawerBridge .metric small{font-size:10px;margin:0;white-space:nowrap;text-align:right;overflow:hidden;text-overflow:ellipsis}
+#drawerBridge .metric .meter{margin-top:3px;grid-column:1/-1}
 #drawerBridge .historyCard{margin:6px 0 0;padding:6px 8px;font-size:12px}
-#drawerBridge .queueRows{max-height:208px;overscroll-behavior-y:contain}
+#drawer #queueList:has(.historyCard:not(.folded) .queueJob){display:flex;flex-direction:column;flex:1 0 auto}
+#queueList .historyCard,#queueList .foldBody:not([hidden]){display:flex;flex-direction:column;flex:1 0 auto}
+#queueList .foldBody:not([hidden]){padding-bottom:0}
+#queueList .queueRows:has(.queueJob){flex:1 0 auto;height:0;min-height:92px;max-height:none}
+#queueList .queueRows:not(:has(.queueJob)){color:var(--muted);padding:4px 0}
+#queueList .queueJob .jobInfo b{white-space:nowrap;display:block;overflow:hidden;text-overflow:ellipsis}
+#queueList .queueJob .jobInfo>small{text-transform:capitalize}
+#queueList .queueJob{gap:5px;height:46px}
+#queueList .queueJob button[data-cancel]{min-height:36px;padding:3px 6px}
+#queueList .jobInfo>small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#queueList .queueJob [data-cancel]{max-width:60px;line-height:1.15}
+#queueList .foldSummary{padding-left:0}
+
 #drawerBridge .jobRecall{width:25px}
 #drawer nav{flex:none;display:grid;grid-template-columns:1fr;gap:3px;padding:6px 8px max(6px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:#000}
-#drawer nav button{display:flex;align-items:center;gap:12px;min-width:0;min-height:clamp(46px,6dvh,56px);margin:0;padding:6px 12px;border-radius:10px;text-align:left;font-size:16px}
+#drawer nav button{display:flex;align-items:center;gap:12px;min-width:0;min-height:clamp(44px,5.5dvh,54px);margin:0;padding:6px 12px;border-radius:10px;text-align:left;font-size:16px}
 #drawer nav button span{width:22px;text-align:center;font-size:19px;line-height:1}
 @media(max-height:480px){#drawer nav button{min-height:32px;padding-block:3px;font-size:14px}}
 .queueJob{height:52px;display:flex;align-items:center;gap:7px;border-top:1px solid var(--line)}

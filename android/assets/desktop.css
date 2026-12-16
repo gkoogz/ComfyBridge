@@ -38,23 +38,25 @@
 .desktop #desktopBridge .sectionline .pill{padding:2px 6px}
 .desktop #desktopBridge .meter{margin-top:3px;height:3px}
 .desktop #desktopBridge .metric small{font-size:10px}.desktop #desktopBridge .telemetry{gap:5px}
-.desktop #desktopBridge #bridgeActivity{flex:none;padding:6px;border:1px solid var(--line);border-radius:10px;margin:0}
-.desktop #bridgeCommands{display:flex;gap:4px;margin:6px 0}.desktop #bridgeCommands button{flex:1;min-height:29px;padding:4px;font-size:11px;border-radius:7px}
-.desktop #desktopBridge .bridgeStage{display:block;font-size:11px}.desktop #bridgeStage,.desktop #activeTimer{display:block}
-.desktop #desktopBridge .progress{height:23px}.desktop #desktopBridge .progress span{font-size:11px}
-/* Keep four complete 52px entries visible; only the list scrolls afterward. */
-.desktop #desktopBridge #queueList{min-height:270px;flex:none;display:flex}
-.desktop #desktopBridge .historyCard{margin:0;padding:8px;flex:1;min-height:0;display:flex;flex-direction:column}
-.desktop #desktopBridge .queueRows{height:208px;max-height:208px;min-height:208px;overflow:auto;flex:none}
-.desktop #desktopBridge #queueList:has(.folded){min-height:0;flex:none}
-.desktop #desktopBridge .historyCard .foldBody:not([hidden]){display:flex;flex:1;flex-direction:column;min-height:0;padding-bottom:0}
-.desktop #desktopBridge .queueJob{gap:5px}.desktop #desktopBridge .jobThumb{width:38px;height:42px;min-width:38px}
+.desktop #bridgeCommands button{min-height:29px;padding:4px 5px;font-size:11px;border-radius:7px}
+.desktop #desktopBridge .historyCard{margin:0;padding:6px 8px;font-size:12px}
+.desktop #desktopBridge .queueRows:has(.queueJob){min-height:184px}
+@media(min-width:881px) and (max-width:1200px){
+ .desktop #desktopBridge .metric{column-gap:3px;padding-inline:4px}
+ .desktop #desktopBridge .metric strong{font-size:14px}
+ .desktop #desktopBridge .metric small{font-size:9px}
+ .desktop #queueList #bridgeCommands button{font-size:10px;padding-inline:4px}
+ .desktop #queueList .foldToggle{font-size:13px;gap:3px}
+ .desktop #queueList .foldToggle:before{margin-inline:1px}
+ .desktop #queueList .jobInfo b small{display:none}
+}
+.desktop #desktopBridge .queueJob{gap:5px}.desktop #desktopBridge .queueJob .jobThumb{width:38px;height:40px;min-width:38px}
 .desktop #desktopBridge .queueJob button[data-cancel]{font-size:10px;padding:4px;width:45px;min-height:30px}
 .desktop #desktopBridge .jobRecall{min-width:26px;padding:3px}.desktop #desktopBridge .jobInfo{font-size:12px}
 .desktop #desktopBridge .jobInfo small{font-size:10px}.desktop #desktopBridge .jobSpinner{width:12px;height:12px;min-width:12px}
 .desktop #drawer{inset:var(--desktop-top) auto 0 0;width:var(--desktop-left);transform:none!important;transition:none;padding:8px 0 0;z-index:10;box-shadow:none}
 .desktop #drawer .drawerTop{padding:0 8px}
-.desktop #drawer nav button{min-height:clamp(44px,5.8dvh,51px)}
+.desktop #drawer nav button{min-height:clamp(40px,5dvh,50px)}
 .desktop #desktopBridge>*:not(#queueList){flex-shrink:0}
 .desktop #shade,.desktop #hamburger{display:none!important}
 .desktop #workspace{inset:var(--desktop-top) 0 0 var(--desktop-left);transform:none!important}
@@ -85,8 +87,6 @@
  .desktop .desktopServer{padding-bottom:4px}
  .desktop .desktopServer label{margin-top:3px}
  .desktop #desktopBridge .metric{padding:2px 5px}
- .desktop #desktopBridge #bridgeActivity{padding:4px}
- .desktop #bridgeCommands{margin:3px 0}
  .desktop #bridgeCommands button{min-height:26px}
  .desktop #desktopBridge .bridgeStage{font-size:10px;line-height:1.2}
 }

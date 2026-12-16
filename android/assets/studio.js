@@ -126,65 +126,82 @@ function submissionQueueRow(job){
   (job.sending?'Sending to PC…':'Awaiting confirmation · tap Generate to retry')+'</small></div>'+
   (job.sending?'<i class="spinner jobSpinner" aria-hidden="true"></i>':'')+'</div>';
 }
-function foldedQueue(){
- const {pending}=queueProgress();
- for(const [id,row] of queueReceipts){
-  if(Date.now()/1000-row.created<=120&&!queueHistory.some(j=>j.id===id)&&!pending.some(j=>j.id===id))pending.push(row);
+function queueIndicator(job){
+ return job.id===active&&job.status!=='pending'?'<i class="spinner jobSpinner" aria-hidden="true"></i>':'<span class="jobWaiting">'+waitingDots+'</span>';
+}
+// This is display order only. queueProgress still targets the head of the execution queue.
+function queueEntries(){
+ const latest=new Map(jobs.map(j=>[j.id,j])),pending=[],finished=[];
+ for(const row of queueHistory){
+  const status=latest.get(row.id);
+  latest.delete(row.id);queueReceipts.delete(row.id);
+  const item=liveStatus(row.status)&&status?{...row,...status}:row;
+  (liveStatus(item.status)?pending:finished).push(item);
  }
- const count=queueHistory.filter(j=>!liveStatus(liveJob(j.id)?.status??j.status)).length;
+ for(const j of latest.values())if(liveStatus(j.status))pending.push(j);
+ for(const [id,j] of queueReceipts){
+  if(Date.now()/1000-j.created>120)queueReceipts.delete(id);
+  else if(!latest.has(id))pending.push(j);
+ }
+ pending.sort((a,b)=>b.created-a.created||b.queuePosition-a.queuePosition||b.ordinal-a.ordinal);
+ return {pending,finished};
+}
+function foldedQueue(){
+ const {pending,finished}=queueEntries();
+ const count=finished.length;
  const history=historyFailure?'History unavailable':count+' in the last 24 hours';
- const local=localSubmissionRows([...pending,...queueHistory,...queueReceipts.values()]);
+ const local=localSubmissionRows([...pending,...finished]);
  if(!pending.length&&!local.length)return {hint:history,content:'<small>Nothing in queue</small>'};
  return '<div class="foldQueueRows">'+local.map(submissionQueueRow).join('')+pending.map(j=>'<div class="queueJob">'+
   queuePlaceholder(j,imagePreviewProtocol&&j.id===active)+'<div class="jobInfo"><b>'+esc(j.kind)+
   '</b><small>'+esc(j.status)+' <span class="jobElapsed" data-clock="'+esc(j.id)+'"></span></small></div>'+
-  '<i class="spinner jobSpinner" aria-hidden="true"></i></div>').join('')+'</div><small class="foldQueueCount">'+esc(history)+'</small>';
+  queueIndicator(j)+'</div>').join('')+'</div><small class="foldQueueCount">'+esc(history)+'</small>';
 }
-function renderQueue(box=$('#queueList')){
+function renderQueue(box=$('#queueList'),offline=false){
  if(!box)return;
- const items=[...queueHistory],ids=new Set(items.map(j=>j.id)),extra=[];
- for(const j of jobs){
-  if(!ids.has(j.id)&&liveStatus(j.status)){extra.push(j);ids.add(j.id);}
- }
- for(const [id,j] of queueReceipts){
-  if(queueHistory.some(row=>row.id===id)||Date.now()/1000-j.created>120)queueReceipts.delete(id);
-  else if(!ids.has(id)){extra.push(j);ids.add(id);}
- }
- const finished=items.findIndex(j=>!liveStatus(j.status));
- items.splice(finished<0?items.length:finished,0,...extra);
+ const {pending,finished}=offline?{pending:[],finished:[]}:queueEntries();
+ const items=[...pending,...finished];
  const local=localSubmissionRows(items);
- const frameId=imagePreviewProtocol?active:null;
- const key=JSON.stringify([frameId,local.map(j=>[j.requestId,j.sending]),items.map(j=>[j.id,j.status,j.media,media(j.media,true),j.ended,j.checkpointAvailable])]);
+ const frameId=imagePreviewProtocol&&!offline?active:null;
+ const key=JSON.stringify([offline,active,frameId,local.map(j=>[j.requestId,j.sending]),items.map(j=>[j.id,j.status,j.media,j.media&&media(j.media,true),j.ended,j.checkpointAvailable])]);
  watchFrames();
  if(box.dataset.version===key&&box.dataset.failure===historyFailure){$('.historyCard',box)?.refreshFoldSummary?.();if(frameId)paintFrame(frameId);updateTimers();return;}
  if(box.dataset.touching==='1'){updateTimers();return;}
  if(!$('.queueRows',box)){
   box.innerHTML='<section class="card historyCard"><div class="row spread"><strong>PC Queue</strong><small>Last 24 hours</small></div><small class="historyError" role="status" hidden></small><div class="queueRows"></div></section>';
-  installFold($('.historyCard',box),foldedQueue,box.id==='queueList'?{scope:'sidebar',defaultClosed:false}:undefined);
+  const sidebar=box.id==='queueList';
+  const summary=()=>sidebar&&!connected&&!localSubmissionRows([]).length?{hint:'Offline'}:foldedQueue();
+  installFold($('.historyCard',box),summary,sidebar?{scope:'sidebar',defaultClosed:false}:undefined);
+  if(sidebar){
+   const head=$('.foldHead',box);
+   head.insertAdjacentHTML('beforeend','<div id="bridgeCommands" data-pinned></div>');
+   $('#bridgeCommands').onclick=e=>e.stopPropagation();
+   head.insertAdjacentHTML('afterend',bridgeActivityMarkup());
+  }
   const rows=$('.queueRows',box);
   rows.addEventListener('touchstart',()=>{box.dataset.touching='1';},{passive:true});
   const ended=e=>{
    if(e.touches.length)return;
    delete box.dataset.touching;
    // Let the tap's click reach its original button before replacing any rows.
-   setTimeout(()=>{if(box.isConnected)renderQueue(box);},80);
+   setTimeout(()=>{if(box.isConnected)sidebar?updateBridgeActivity():renderQueue(box);},80);
   };
   rows.addEventListener('touchend',ended,{passive:true});
   rows.addEventListener('touchcancel',ended,{passive:true});
  }
  const rows=$('.queueRows',box),scroll=rows.scrollTop;
  box.dataset.version=key;box.dataset.failure=historyFailure;
- const warning=$('.historyError',box);warning.hidden=!historyFailure;warning.textContent=historyFailure;
+ const warning=$('.historyError',box);warning.hidden=offline||!historyFailure;warning.textContent=historyFailure;
  rows.innerHTML=local.map(submissionQueueRow).join('')+items.map(j=>{
   const active=liveStatus(j.status),label={complete:'Success',cancelled:'Aborted',error:'Fail'}[j.status]||j.status;
   const cover=j.media&&media(j.media,true);
   return '<div class="queueJob">'+(j.media?'<button class="jobThumb" data-output="'+j.media+'" aria-label="Open result in Library">'+(cover?'<img src="'+cover+'" loading="lazy" alt="">':'▦')+'</button>':queuePlaceholder(j,active&&j.id===frameId))+
    '<div class="jobInfo"><b>'+esc(j.kind)+' <small>'+new Date(j.created*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'</small></b><small>'+esc(active?j.status:'Finished')+' <span class="jobElapsed" data-clock="'+j.id+'"></span></small></div>'+
-   (active?'<i class="spinner jobSpinner" aria-hidden="true"></i>':'')+
+   (active?queueIndicator(j):'')+
    (active&&(window.Desktop||j.owner===info().device)?'<button data-cancel="'+j.batch+'" data-kind="'+esc(j.kind)+'">'+(j.kind==='agent'?'Cancel':'Cancel batch')+'</button>':'<small class="outcome '+esc(j.status)+'">'+esc(label)+'</small>')+
    (j.checkpointAvailable?'<button data-resume-checkpoint="'+j.id+'">Resume saved video</button>':'')+
    (j.kind==='agent'?'<button class="jobRecall" data-session-job="'+j.id+'" aria-label="Open Agent session">↗</button>':'<button class="jobRecall" data-replay="'+j.id+'" aria-label="Load this generation in the editor">↗</button>')+'</div>';
- }).join('')+(items.length||local.length?'':'<small>No generations in the last 24 hours.</small>');
+ }).join('')+(items.length||local.length?'':offline?'<small>Connect to see the last 24 hours.</small>':'<small>No generations in the last 24 hours.</small>');
  rows.scrollTop=scroll;
  $('.historyCard',box).refreshFoldSummary?.();
  if(frameId)paintFrame(frameId);
@@ -263,13 +280,26 @@ function queueProgress(){
  return {pending,job,running,pct,label};
 }
 function bridgeActivityMarkup(){
- return '<section id="bridgeActivity" aria-label="Generation progress"><div class="row spread"><strong>Generation</strong><div id="bridgeCommands"></div></div><div class="progress" role="progressbar" aria-label="Current generation" aria-valuemin="0" aria-valuemax="100"><i></i><span></span></div><div class="bridgeStage"><span id="bridgeStage"></span> <span id="activeTimer"></span></div></section><div id="queueList"></div>';
+ return '<div id="bridgeActivity" aria-label="Generation progress"><div id="bridgePreview"></div><div class="bridgeDetails"><div class="progress" role="progressbar" aria-label="Current generation" aria-valuemin="0" aria-valuemax="100"><i></i><span></span></div><div class="bridgeStage"><span id="bridgeStage"></span><span id="activeTimer"></span></div></div></div>';
 }
 function updateBridgeActivity(error=false){
- const panel=$('#bridgeActivity');if(!panel)return;
+ const queue=$('#queueList');if(!queue)return;
+ renderQueue(queue,!connected&&!localSubmissionRows([]).length);
+ const panel=$('#bridgeActivity');
  const ready=connected&&queueProtocol>0&&!error;
  const {job,running,pct,label}=queueProgress(),bar=$('.progress',panel);
  const value=ready?pct:0;
+ queue.classList.toggle('hasJob',!!(connected&&job));
+ panel.hidden=!connected||ready&&!job;
+ // Reuse the decoded frame stream shared by Latest Result and the queue rows.
+ const preview=$('#bridgePreview'),live=ready&&running&&job.kind!=='agent'?job:null;
+ const previewKey=live?live.id+':'+imagePreviewProtocol:'';
+ preview.hidden=!live;
+ if(preview.dataset.key!==previewKey){
+  preview.dataset.key=previewKey;
+  preview.innerHTML=live?queuePlaceholder(live,imagePreviewProtocol):'';
+ }
+ if(live&&imagePreviewProtocol)bindFrame($('img',preview),live.id);
  $('i',bar).style.width=value+'%';bar.setAttribute('aria-valuenow',value);
  $('span',bar).textContent=!connected?'Disconnected':error?'Queue status unavailable':!ready?'Checking queue…':label;
  const mine=!!(ready&&job&&(window.Desktop||job.owner===info().device));
@@ -290,11 +320,6 @@ function updateBridgeActivity(error=false){
  all.title=queueProtocol<17&&!rollingStopAll?'Update Windows to beta 28 to stop all batches':'Cancel all queued and running batches from every device';
  const canSkip=queueProtocol>=8||queueProtocol===7&&(job?.kind==='image'||rollingSkip);
  skip.disabled=!mine||!!bridgeCommand||!running||job.status!=='running'||!canSkip;
- if(connected||localSubmissionRows([]).length)renderQueue();
- else {
-  const queue=$('#queueList');delete queue.dataset.version;
-  queue.innerHTML='<section class="card historyCard"><strong>PC Queue</strong><small> Connect to see the last 24 hours.</small></section>';
- }
  updateTimers();
 }
 async function runBridgeCommand(action,job){

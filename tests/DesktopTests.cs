@@ -60,6 +60,27 @@ partial class Bridge {
                 Console.WriteLine("Maximize, hold for full screen, mouse release and restore passed.");
                 Console.WriteLine("Windows WebView2 prefers reduced motion: "+await web.ExecuteScriptAsync("matchMedia('(prefers-reduced-motion: reduce)').matches"));
                 await web.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia","{\"features\":[{\"name\":\"prefers-reduced-motion\",\"value\":\"reduce\"}]}");
+                await web.ExecuteScriptAsync(@"window.bounceCheck=null;(async()=>{
+                    const original=jobs,queue=document.querySelector('#queueList');
+                    try{
+                        jobs=[{id:'waiting',kind:'image',batch:'batch',status:'pending',created:100}];
+                        renderQueue(queue);
+                        const dots=[...queue.querySelectorAll('.queueRows .waitingDots i')];
+                        if(dots.length!==3)throw Error('Expected three waiting dots');
+                        dots[0].scrollIntoView({block:'nearest'});
+                        const positions=dots.map(()=>new Set());
+                        for(let frame=0;frame<16;frame++){
+                            await new Promise(resolve=>setTimeout(resolve,55));
+                            dots.forEach((dot,i)=>positions[i].add(getComputedStyle(dot).transform));
+                        }
+                        window.bounceCheck=positions.every(values=>values.size>1);
+                    }catch(e){window.bounceCheck=e.message;}
+                    finally{jobs=original;updateBridgeActivity();document.querySelector('#desktopBridge').scrollTop=0;}
+                })()");
+                await Until(async()=>await web.ExecuteScriptAsync("window.bounceCheck!==null")=="true","waiting dots animation");
+                var bounced=await web.ExecuteScriptAsync("window.bounceCheck");
+                if(bounced!="true")throw new Exception("Desktop queue dots failed to animate with reduced motion: "+bounced);
+                Console.WriteLine("All three waiting dots moved in WebView2 with reduced motion enabled.");
                 await web.ExecuteScriptAsync(@"window.waveCheck=null;(async()=>{
                     const group=document.createElement('section');
                     group.className='civitaiBrowse';

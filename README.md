@@ -1,6 +1,6 @@
 # ComfyBridge
 
-**[Open the beta 165 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.165)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.165/ComfyBridge-0.1.0-beta.165.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.165/ComfyBridge-Setup-0.1.0-beta.165.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
+**[Open the beta 166 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.166)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.166/ComfyBridge-0.1.0-beta.166.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.166/ComfyBridge-Setup-0.1.0-beta.166.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
 
 <img src="artwork/comfybridge.png" width="128" alt="ComfyBridge white cube and play icon on black">
 
@@ -9,6 +9,8 @@ An Android remote for an existing Windows ComfyUI installation. The phone edits 
 **Local project:** this PC's canonical checkout is `E:\ComfyBridge`. Source, builds, installed app data, local LLMs and archived work are consolidated there. See [the local folder map](docs/local-layout.md) for private-data exclusions, compatibility links and external ComfyUI dependencies. Run `Start-ComfyBridge.ps1` to open the installed PC panel.
 
 **Working on the project:** agents and contributors should start with [AGENTS.md](AGENTS.md) for the code map, build/test commands, live queue preservation and delivery instructions.
+
+**Beta 166** combines progress and stop controls in PC Queue. The live thumbnail stays to the left of the progress bar. Waiting jobs show bouncing dots and appear newest first. Execution order is unchanged.
 
 **Beta 165** adds a Library thumbnail strip when a full-width picture leaves room. Drag the strip to scrub. On mobile, swipe across the right two thirds of the picture to change items or swipe right from the left third to return. Windows Studio adds full-screen Library viewing and moves Favorite to the action row. Notepad chat drafts expire after 30 minutes of inactivity. The Notepad shortcut is now left of the prompt actions and the height control is on the right.
 

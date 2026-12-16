@@ -138,7 +138,7 @@ function installFold(panel,summarize,{scope=page,defaultClosed}={}){
  const apply=closed=>{
   body.hidden=closed;summary.hidden=!closed;
   toggle.setAttribute('aria-expanded',String(!closed));panel.classList.toggle('folded',closed);
-  for(const action of row.children)if(action!==toggle&&action!==note)action.hidden=closed;
+  for(const action of row.children)if(action!==toggle&&action!==note&&!action.hasAttribute('data-pinned'))action.hidden=closed;
   if(closed){
    body.querySelector('video')?.pause();
    panel.refreshFoldSummary();
