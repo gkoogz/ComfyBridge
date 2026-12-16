@@ -40,6 +40,24 @@ partial class Bridge {
                 var web=app.desktop.CoreWebView2;
                 await Until(()=>Task.FromResult(app.expansion==null),"expanded window geometry");
                 var studioBounds=app.monitor.Bounds;
+                await web.ExecuteScriptAsync("document.querySelector('[data-window=maximize]').click()");
+                await Until(()=>Task.FromResult(app.StudioMaximized&&app.monitor.Bounds==Screen.FromControl(app.monitor).WorkingArea&&app.monitor.Region==null&&app.monitor.Padding.Left==0),"maximize to working area");
+                await Until(async()=>await web.ExecuteScriptAsync("document.querySelector('[data-window=maximize]').title==='Restore Down'")=="true","restore icon");
+                await web.ExecuteScriptAsync(@"(()=>{const fixture=document.createElement('div');fixture.id='result';
+                    fixture.innerHTML='<div class=asset id=peekFixture><img class=original style=""width:100px;height:100px""></div>';
+                    fixture.style.cssText='position:fixed;left:400px;top:200px;z-index:9999;width:100px;height:100px';
+                    fixture.querySelector('img').src=document.createElement('canvas').toDataURL();document.querySelector('#main').prepend(fixture);
+                    })()");
+                await Until(async()=>await web.ExecuteScriptAsync("!!document.querySelector('#peekFixture img')?.naturalWidth")=="true","hold fixture");
+                var mouse=await web.ExecuteScriptAsync(@"(()=>{const r=document.querySelector('#peekFixture img').getBoundingClientRect();
+                    return {type:'mousePressed',button:'left',buttons:1,clickCount:1,x:r.left+30,y:r.top+30};})()");
+                await web.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",mouse);
+                await Until(()=>Task.FromResult(app.beforeFullscreen.HasValue&&app.monitor.Bounds==Screen.FromControl(app.monitor).Bounds),"hold to view full screen");
+                await web.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent","{\"type\":\"mouseReleased\",\"button\":\"left\",\"buttons\":0,\"clickCount\":1,\"x\":190,\"y\":230}");
+                await Until(()=>Task.FromResult(!app.beforeFullscreen.HasValue&&app.StudioMaximized&&app.monitor.Bounds==Screen.FromControl(app.monitor).WorkingArea),"release back to maximized");
+                await web.ExecuteScriptAsync("document.querySelector('#peekFixture').parentElement.remove();document.querySelector('[data-window=maximize]').click()");
+                await Until(()=>Task.FromResult(!app.StudioMaximized&&app.monitor.Bounds==studioBounds&&app.monitor.Padding.Left>0),"restore after maximize");
+                Console.WriteLine("Maximize, hold for full screen, mouse release and restore passed.");
                 Console.WriteLine("Windows WebView2 prefers reduced motion: "+await web.ExecuteScriptAsync("matchMedia('(prefers-reduced-motion: reduce)').matches"));
                 await web.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia","{\"features\":[{\"name\":\"prefers-reduced-motion\",\"value\":\"reduce\"}]}");
                 await web.ExecuteScriptAsync(@"window.waveCheck=null;(async()=>{

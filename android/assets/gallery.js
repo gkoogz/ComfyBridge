@@ -296,7 +296,10 @@ function mountResult(j,posterOverride=null){
  const box=$('#result');if(!box)return;
  let host=$('.asset',box);
  if(host&&host.dataset.id===j.id&&host.dataset.hash===(j.local||'')){refreshRatings();return;}
- box.replaceChildren();host=document.createElement('div');host.dataset.id=j.id;host.dataset.hash=j.local||'';box.append(host);mountAsset(host,j,false,posterOverride);
+ box.replaceChildren();host=document.createElement('div');host.dataset.id=j.id;host.dataset.hash=j.local||'';
+ // Keep the strip in place while decoding a newly selected original.
+ if(j.kind==='image'&&j.width>0&&j.height>0)host.style.setProperty('--result-aspect',j.width/j.height);
+ box.append(host);mountAsset(host,j,false,posterOverride);
  host.after(resultActions(j));refreshRatings();
 }
 function renderResults(){

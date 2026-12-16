@@ -29,15 +29,33 @@ partial class Bridge {
     Rectangle compactBounds;
     Size compactMinimum;
     Rectangle? beforeFullscreen;
+    bool restoreMaximized;
+    bool StudioMaximized {get{return beforeFullscreen.HasValue?restoreMaximized:monitor.WindowState==FormWindowState.Maximized;}}
+    bool ToggleStudioMaximized(){
+        if(!expanded||expansion!=null||beforeFullscreen.HasValue)return StudioMaximized;
+        if(StudioMaximized)monitor.WindowState=FormWindowState.Normal;
+        else ((BridgeWindow)monitor).MaximizeStudio();
+        return StudioMaximized;
+    }
     void SetStudioFullscreen(bool on){
         if(on==beforeFullscreen.HasValue)return;
-        if(on){beforeFullscreen=monitor.Bounds;((BridgeWindow)monitor).EnableGrip(false);monitor.TopMost=true;monitor.Bounds=Screen.FromControl(monitor).Bounds;}
-        else{var previous=beforeFullscreen.Value;beforeFullscreen=null;monitor.TopMost=!expanded;monitor.Bounds=previous;((BridgeWindow)monitor).EnableGrip(expanded);}
+        var window=(BridgeWindow)monitor;
+        if(on){
+            if(!expanded||expansion!=null)return;
+            var screen=Screen.FromControl(monitor);
+            restoreMaximized=StudioMaximized;
+            if(restoreMaximized)monitor.WindowState=FormWindowState.Normal;
+            beforeFullscreen=monitor.Bounds;window.EnableGrip(false);monitor.TopMost=true;monitor.Bounds=screen.Bounds;
+        }else{
+            var previous=beforeFullscreen.Value;monitor.TopMost=!expanded;monitor.Bounds=previous;beforeFullscreen=null;
+            if(expanded&&restoreMaximized)window.MaximizeStudio();
+            window.EnableGrip(expanded&&!StudioMaximized);
+        }
         RoundPanel();
     }
     void RememberStudioSize(){
         if(expansion!=null)return;
-        var bounds=beforeFullscreen??monitor.Bounds;
+        var bounds=beforeFullscreen??(monitor.WindowState==FormWindowState.Normal?monitor.Bounds:monitor.RestoreBounds);
         try{File.WriteAllText(Path.Combine(Data,"desktop-size.txt"),bounds.Width+","+bounds.Height);}catch(IOException){}
     }
     static JavaScriptSerializer DesktopJson(){return new JavaScriptSerializer{MaxJsonLength=100000000};}
@@ -78,7 +96,7 @@ partial class Bridge {
         AnimatePanel(target,()=>{if(expanded){monitor.MinimumSize=new Size(Math.Min(w,780),Math.Min(h,460));((BridgeWindow)monitor).EnableGrip(true);}});
     }
     void CollapseDesktop(){
-        if(!expanded)return;RememberStudioSize();expanded=false;monitor.MinimumSize=compactMinimum;SetStudioFullscreen(false);((BridgeWindow)monitor).EnableGrip(false);ParkDesktop();
+        if(!expanded)return;RememberStudioSize();expanded=false;monitor.WindowState=FormWindowState.Normal;monitor.MinimumSize=compactMinimum;SetStudioFullscreen(false);((BridgeWindow)monitor).EnableGrip(false);ParkDesktop();
         monitor.TopMost=true;monitor.ShowInTaskbar=false;
         AnimatePanel(compactBounds,()=>{compactPanel.Visible=true;DockPanel();RefreshState();});
     }
@@ -151,7 +169,7 @@ partial class Bridge {
     }
     object DesktopStatus(){
         string hint,code=Pairing.Display(out hint);
-        return new{online=online,phones=PhoneCount(),code=code,hint=online?hint:"Turn the server on to pair a phone.",error=powerError,civitaiConnected=keyConnected,civitaiChecking=keyChecking,addresses=addressBox.Items.Cast<object>().Select(x=>x.ToString()).ToArray(),address=addressBox.Text};
+        return new{maximized=StudioMaximized,online=online,phones=PhoneCount(),code=code,hint=online?hint:"Turn the server on to pair a phone.",error=powerError,civitaiConnected=keyConnected,civitaiChecking=keyChecking,addresses=addressBox.Items.Cast<object>().Select(x=>x.ToString()).ToArray(),address=addressBox.Text};
     }
     static string ExternalListing(string url){
         var uri=new Uri(url);
@@ -184,11 +202,12 @@ partial class Bridge {
             case "copy":if(addressBox.Items.Contains(Convert.ToString(args["address"])))Clipboard.SetText(Convert.ToString(args["address"]));result=true;break;
             case "copyText":{string text=Convert.ToString(args["text"]);if(text.Length>1000000)throw new IOException("Text is too long to copy.");if(text.Length>0)Clipboard.SetText(text);result=true;break;}
             case "openListing":case "openProfile":Process.Start(new ProcessStartInfo(ExternalListing(Convert.ToString(args["url"]))){UseShellExecute=true});result=true;break;
+            case "maximize":result=ToggleStudioMaximized();break;
             case "minimize":monitor.WindowState=FormWindowState.Minimized;result=true;break;
             case "collapse":CollapseDesktop();return;
             case "hide":HidePanel();return;
             case "quit":HidePanel();return; // Legacy desktop assets: X also hides.
-            case "drag":ReleaseCapture();SendMessage(monitor.Handle,0xA1,(IntPtr)2,IntPtr.Zero);return;
+            case "drag":if(StudioMaximized)return;ReleaseCapture();SendMessage(monitor.Handle,0xA1,(IntPtr)2,IntPtr.Zero);return;
             default:throw new InvalidOperationException("Unknown desktop command.");
             }
         }catch(Exception ex){ok=false;result=ex.Message;}

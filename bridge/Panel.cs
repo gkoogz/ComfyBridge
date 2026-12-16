@@ -171,6 +171,13 @@ partial class Bridge {
     // Windows never paints a second non-client frame around the custom chrome.
     sealed class BridgeWindow : Form {
         Point origin,edge;Rectangle initial;
+        internal void MaximizeStudio(){
+            // The borderless host needs explicit work-area bounds to leave the taskbar visible.
+            var screen=Screen.FromControl(this);
+            var work=screen.WorkingArea;work.Offset(-screen.Bounds.Left,-screen.Bounds.Top);
+            MaximizedBounds=work;
+            WindowState=FormWindowState.Maximized;
+        }
         internal void EnableGrip(bool enabled){Capture=false;edge=Point.Empty;Padding=new Padding(enabled?5:0);Cursor=Cursors.Default;}
         internal Point GripAt(Point p){
             int grip=Padding.Left;if(grip==0)return Point.Empty;
@@ -247,7 +254,12 @@ partial class Bridge {
     void EnsureMonitor(){
         if(monitor==null){
             monitor=new BridgeWindow{Text="ComfyBridge",Icon=tray.Icon,ClientSize=new Size(500,487),MinimumSize=new Size(462,455),BackColor=Ink,ForeColor=Color.White,ShowInTaskbar=false,TopMost=true,StartPosition=FormStartPosition.Manual,FormBorderStyle=FormBorderStyle.None,AutoScaleMode=AutoScaleMode.Dpi};
-            monitor.SizeChanged+=(s,e)=>RoundPanel();RoundPanel();
+            monitor.SizeChanged+=(s,e)=>{
+                if(expanded&&expansion==null&&!beforeFullscreen.HasValue&&monitor.WindowState!=FormWindowState.Minimized
+                    &&(monitor.Padding.Left>0)!=(monitor.WindowState==FormWindowState.Normal))
+                    ((BridgeWindow)monitor).EnableGrip(monitor.WindowState==FormWindowState.Normal);
+                RoundPanel();
+            };RoundPanel();
             monitor.FormClosing+=(s,e)=>{
                 if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;HidePanel();return;}
                 Server(false,false);tray.Visible=false;Application.ExitThread();
@@ -292,13 +304,13 @@ partial class Bridge {
     }
     void HidePanel(){
         if(expanded)RememberStudioSize();
-        monitor.Hide();SetStudioFullscreen(false);((BridgeWindow)monitor).EnableGrip(false);
+        monitor.Hide();SetStudioFullscreen(false);monitor.WindowState=FormWindowState.Normal;((BridgeWindow)monitor).EnableGrip(false);
         if(expansion!=null){expansion.Stop();expansion.Dispose();expansion=null;}
         if(expanded){expanded=false;monitor.MinimumSize=compactMinimum;monitor.Bounds=compactBounds;monitor.TopMost=true;monitor.ShowInTaskbar=false;}
         compactPanel.Visible=true;ParkDesktop();
         Pairing.Close("Click New code to pair.");timer.Interval=5000;
     }
-    void RoundPanel(){if(beforeFullscreen.HasValue){var oldRegion=monitor.Region;monitor.Region=null;if(oldRegion!=null)oldRegion.Dispose();return;}int w=monitor.Width,h=monitor.Height,r=18;using(var p=new GraphicsPath()){
+    void RoundPanel(){if(beforeFullscreen.HasValue||monitor.WindowState==FormWindowState.Maximized){var oldRegion=monitor.Region;monitor.Region=null;if(oldRegion!=null)oldRegion.Dispose();return;}int w=monitor.Width,h=monitor.Height,r=18;using(var p=new GraphicsPath()){
         p.AddArc(0,0,r,r,180,90);p.AddArc(w-r,0,r,r,270,90);p.AddArc(w-r,h-r,r,r,0,90);p.AddArc(0,h-r,r,r,90,90);p.CloseFigure();
         var old=monitor.Region;monitor.Region=new Region(p);if(old!=null)old.Dispose();
     }}

@@ -140,6 +140,9 @@
 .desktop :is(.civitaiClose,.desktopFullscreenExit)::before{content:"";width:18px;height:18px;background:linear-gradient(45deg,transparent 45%,currentColor 46% 54%,transparent 55%),linear-gradient(-45deg,transparent 45%,currentColor 46% 54%,transparent 55%);background-size:14px 14px;background-repeat:no-repeat;background-position:center}
 .desktop .desktopImageFullscreen{display:grid;place-items:center;max-width:100%;max-height:100%;min-height:0;padding:0;border:0;border-radius:0;background:transparent}
 .desktop .civitaiViewer .desktopImageFullscreen img{cursor:zoom-in}
+.desktop #result .asset:empty{aspect-ratio:var(--result-aspect,auto);padding:0}
+.desktop #result .asset img:is(.original,.watchPixels){cursor:zoom-in;-webkit-user-drag:none;user-select:none}
+.desktop .desktopLightbox.resultPeek img{cursor:zoom-out;user-select:none;min-width:0}
 .desktop .desktopLightbox[open]{display:grid;place-items:center;background:#080b0d;position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;border:0;border-radius:0;margin:0;padding:0;overflow:hidden}
 .desktop .desktopLightbox img{width:100%;height:100%;min-height:0;object-fit:contain;cursor:zoom-out}
 .desktop .desktopFullscreenExit{display:grid;place-items:center;position:absolute;top:10px;left:12px;width:40px;height:40px;padding:0;background:#101b24bb;color:white}

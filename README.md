@@ -1,6 +1,6 @@
 # ComfyBridge
 
-**[Open the beta 163 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.163)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.163/ComfyBridge-0.1.0-beta.163.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.163/ComfyBridge-Setup-0.1.0-beta.163.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
+**[Open the beta 164 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.164)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.164/ComfyBridge-0.1.0-beta.164.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.164/ComfyBridge-Setup-0.1.0-beta.164.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
 
 <img src="artwork/comfybridge.png" width="128" alt="ComfyBridge white cube and play icon on black">
 
@@ -9,6 +9,8 @@ An Android remote for an existing Windows ComfyUI installation. The phone edits 
 **Local project:** this PC's canonical checkout is `E:\ComfyBridge`. Source, builds, installed app data, local LLMs and archived work are consolidated there. See [the local folder map](docs/local-layout.md) for private-data exclusions, compatibility links and external ComfyUI dependencies. Run `Start-ComfyBridge.ps1` to open the installed PC panel.
 
 **Working on the project:** agents and contributors should start with [AGENTS.md](AGENTS.md) for the code map, build/test commands, live queue preservation and delivery instructions.
+
+**Beta 164** shows up to 200 recent results per tab. In Windows Studio, roll the mouse wheel over the thumbnails, use Left and Right to switch results, or hold the main image for a full-screen look. The title bar now includes Maximize and Restore.
 
 **Beta 163** downloads the newest 500 Library originals on Android. Only changed or missing PC files trigger review.
 

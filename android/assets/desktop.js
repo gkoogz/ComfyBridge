@@ -24,10 +24,20 @@ async function initDesktop(){
  const powerIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6.4 5.5a9 9 0 1 0 11.2 0"/></svg>';
  page=localStorage.getItem('desktopPage')||'image';if(!['browse','image','video','library','agent'].includes(page))page='image';
  const title=document.createElement('div');title.id='desktopTitle';
- title.innerHTML='<strong>ComfyBridge <small>DESKTOP STUDIO</small></strong><div><button data-window="collapse" title="Collapse to tray panel" aria-label="Collapse to tray panel">&#xE70D;</button><button data-window="minimize" title="Minimize" aria-label="Minimize">&#xE921;</button><button data-window="hide" class="desktopClose" title="Hide to tray" aria-label="Close Studio to tray">&#xE8BB;</button></div>';
+ title.innerHTML='<strong>ComfyBridge <small>DESKTOP STUDIO</small></strong><div><button data-window="collapse" title="Collapse to tray panel" aria-label="Collapse to tray panel">&#xE70D;</button><button data-window="minimize" title="Minimize" aria-label="Minimize">&#xE921;</button><button data-window="maximize" title="Maximize" aria-label="Maximize">&#xE922;</button><button data-window="hide" class="desktopClose" title="Hide to tray" aria-label="Close Studio to tray">&#xE8BB;</button></div>';
  document.body.prepend(title);
  title.onpointerdown=e=>{if(e.button===0&&!e.target.closest('button'))desktopCall('drag');};
- title.querySelectorAll('[data-window]').forEach(b=>b.onclick=async()=>{if(profileDirty)await flushProfile();desktopCall(b.dataset.window);});
+ const maximize=title.querySelector('[data-window=maximize]');
+ function showMaximized(on){
+  const label=on?'Restore Down':'Maximize';
+  if(maximize.title===label)return;
+  maximize.textContent=on?'\uE923':'\uE922';
+  maximize.title=label;maximize.setAttribute('aria-label',label);
+ }
+ title.querySelectorAll('[data-window]').forEach(b=>b.onclick=async()=>{
+  if(b===maximize){showMaximized(await desktopCall('maximize'));return;}
+  if(profileDirty)await flushProfile();desktopCall(b.dataset.window);
+ });
  const layout=document.createElement('div');
  layout.id='desktopFeedLayout';layout.setAttribute('role','group');layout.setAttribute('aria-label','Feed columns');
  function selectColumns(value){
@@ -75,9 +85,11 @@ async function initDesktop(){
  $('#desktopPower').innerHTML=powerIcon;
  initDesktopSidebar();
  initDesktopCarousel();
+ initDesktopResults();
  initDesktopMasonry();
  let status,busy=false,refreshing=false,revision=0;
  const paint=s=>{
+  if(typeof s.maximized==='boolean')showMaximized(s.maximized);
   status=s;$('#desktopServerState').textContent=s.online?'Server on':'Server off';$('#desktopServerState').className=s.online?'serverOnline':'serverOffline';
   const keyButton=$('#desktopCivitai');keyButton.classList.toggle('connected',!!s.civitaiConnected);keyButton.querySelector('span').textContent=s.civitaiChecking?'Checking Civitai…':s.civitaiConnected?'Civitai connected':'Civitai not connected';
   $('#desktopPhones').textContent=s.phones?s.phones+(s.phones===1?' phone connected':' phones connected'):'No phones connected';
@@ -173,6 +185,66 @@ function initDesktopSidebar(){
    e.preventDefault();e.stopImmediatePropagation();if(page==='agent'){drawer(false);return;}setOpen(false);toggle.focus();
   }
  },true);
+}
+
+function initDesktopResults(){
+ const main=$('#main');
+ main.addEventListener('wheel',e=>{
+  const row=e.target.closest('#carousel,#latestPanel .foldSummary');
+  if(!row||e.ctrlKey||e.shiftKey||!e.deltaY||Math.abs(e.deltaX)>=Math.abs(e.deltaY)||row.scrollWidth<=row.clientWidth)return;
+  const scale=e.deltaMode===1?32:e.deltaMode===2?row.clientWidth:1;
+  e.preventDefault();
+  row.scrollLeft+=e.deltaY*scale;
+ },{passive:false});
+
+ let peek=null;
+ const imageSelector='#result .asset img:is(.original,.watchPixels):not([hidden])';
+ function endPeek(){
+  if(!peek)return;
+  const {dialog,observer}=peek;peek=null;
+  observer.disconnect();dialog.close();dialog.remove();
+  desktopCall('imageFullscreen',{on:false}).catch(e=>toast(e.message));
+ }
+ main.addEventListener('pointerdown',e=>{
+  const image=e.target.closest(imageSelector);
+  if(!image||!image.naturalWidth||peek||e.button!==0||e.pointerType!=='mouse')return;
+  e.preventDefault();
+  const dialog=document.createElement('dialog'),full=new Image();
+  dialog.className='desktopLightbox resultPeek';dialog.setAttribute('aria-label','Full-screen result');
+  full.alt=image.alt;full.draggable=false;full.src=image.currentSrc||image.src;
+  dialog.append(full);document.body.append(dialog);dialog.showModal();
+  // Capture on the stable overlay. The underlying image can be replaced by a live frame or an arrow key.
+  const observer=new MutationObserver(()=>{
+   const next=$(imageSelector);
+   if(next?.src&&next.src!==full.src)full.src=next.src;
+  });
+  peek={dialog,observer,pointer:e.pointerId};
+  observer.observe($('#result'),{subtree:true,childList:true,attributes:true,attributeFilter:['src','hidden']});
+  dialog.oncancel=dialog.onlostpointercapture=endPeek;
+  dialog.setPointerCapture(e.pointerId);
+  desktopCall('imageFullscreen',{on:true}).catch(err=>{if(peek?.dialog===dialog)endPeek();toast(err.message);});
+ });
+ for(const event of ['pointerup','pointercancel','pointermove'])window.addEventListener(event,e=>{
+  if(peek?.pointer===e.pointerId&&(event!=='pointermove'||!(e.buttons&1)))endPeek();
+ },true);
+ window.addEventListener('blur',endPeek);
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)endPeek();});
+
+ document.addEventListener('keydown',e=>{
+  if(!['ArrowLeft','ArrowRight'].includes(e.key)||e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.isComposing)return;
+  if(e.target.isContentEditable||e.target.closest('input,textarea,select,[role=slider],[role=textbox],video'))return;
+  const row=$('#carousel');
+  if(!row?.clientWidth||noteColumnOpen||$('#workspace').inert||$('dialog[open]:not(.resultPeek),.civitaiViewer,.pop:not([hidden])'))return;
+  const tiles=$$('.thumb',row),index=tiles.findIndex(tile=>tile.getAttribute('aria-current')==='true');
+  const tile=tiles[index<0?0:index+(e.key==='ArrowRight'?1:-1)];
+  if(!tile)return;
+  e.preventDefault();
+  tile.click();
+  // Only scroll the strip, never the generator page or the notepad.
+  const bounds=row.getBoundingClientRect(),rect=tile.getBoundingClientRect();
+  if(rect.right>bounds.right)row.scrollLeft+=rect.right-bounds.right;
+  else if(rect.left<bounds.left)row.scrollLeft+=rect.left-bounds.left;
+ });
 }
 
 function initDesktopCarousel(){
