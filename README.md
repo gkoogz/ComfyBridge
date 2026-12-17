@@ -1,6 +1,6 @@
 # ComfyBridge
 
-**[Open the beta 167 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.167)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.167/ComfyBridge-0.1.0-beta.167.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.167/ComfyBridge-Setup-0.1.0-beta.167.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
+**[Open the beta 168 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.168)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.168/ComfyBridge-0.1.0-beta.168.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.168/ComfyBridge-Setup-0.1.0-beta.168.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
 
 <img src="artwork/comfybridge.png" width="128" alt="ComfyBridge white cube and play icon on black">
 
@@ -9,6 +9,8 @@ An Android remote for an existing Windows ComfyUI installation. The phone edits 
 **Local project:** this PC's canonical checkout is `E:\ComfyBridge`. Source, builds, installed app data, local LLMs and archived work are consolidated there. See [the local folder map](docs/local-layout.md) for private-data exclusions, compatibility links and external ComfyUI dependencies. Run `Start-ComfyBridge.ps1` to open the installed PC panel.
 
 **Working on the project:** agents and contributors should start with [AGENTS.md](AGENTS.md) for the code map, build/test commands, live queue preservation and delivery instructions.
+
+**Beta 168** adds a small bottom-right resize handle to the Windows Studio window. The handle lights up on hover and disappears when Studio is maximized or showing full-screen media.
 
 **Beta 167** keeps the Agent message field at its usual starting height and lets it grow with your draft up to half the window. Longer messages scroll inside the field. Deleting text or sending the message shrinks it again.
 

@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -11,6 +12,31 @@ partial class Bridge {
     static async Task Until(Func<Task<bool>> ready,string name){
         var limit=DateTime.UtcNow.AddSeconds(20);
         while(!await ready()){if(DateTime.UtcNow>limit)throw new Exception("Timed out: "+name);await Task.Delay(100);}
+    }
+    static Control TestResizeCorner(Form window){
+        var grip=window.Controls.Cast<Control>().Single(c=>c.AccessibleRole==AccessibleRole.Grip);
+        var start=window.Bounds;
+        int x=grip.Width*2/3,y=grip.Height*2/3;
+        var contact=new Point(grip.Left+x,grip.Top+y);
+        if(!grip.Visible||grip.Cursor!=Cursors.SizeNWSE||grip.Right!=window.ClientSize.Width||grip.Bottom!=window.ClientSize.Height||
+            !grip.Region.IsVisible(x,y)||grip.Region.IsVisible(2,2)||window.GetChildAtPoint(contact)!=grip)
+            throw new Exception("Studio resize grip is obscured, misplaced or blocking adjacent controls");
+        // Start inside the web view's bounds, well beyond the five-pixel frame.
+        SendMessage(grip.Handle,0x201,(IntPtr)1,(IntPtr)((y<<16)|x));
+        if(!window.Capture||window.Cursor!=Cursors.SizeNWSE)throw new Exception("Studio did not capture the diagonal resize");
+        SendMessage(window.Handle,0x200,(IntPtr)1,(IntPtr)(((contact.Y+12)<<16)|(contact.X+16)));
+        SendMessage(window.Handle,0x202,IntPtr.Zero,(IntPtr)(((contact.Y+12)<<16)|(contact.X+16)));
+        if(window.Capture||window.Left!=start.Left||window.Top!=start.Top||window.Width!=start.Width+16||
+            window.Height!=start.Height+12||grip.Right!=window.ClientSize.Width||grip.Bottom!=window.ClientSize.Height)
+            throw new Exception("Bottom-right resize did not preserve the opposite corner");
+        SendMessage(grip.Handle,0x201,(IntPtr)1,(IntPtr)((y<<16)|x));
+        SendMessage(window.Handle,0x200,(IntPtr)1,IntPtr.Zero);
+        SendMessage(window.Handle,0x202,IntPtr.Zero,(IntPtr)x);
+        if(window.Size!=window.MinimumSize||window.Left!=start.Left||window.Top!=start.Top)
+            throw new Exception("Grip did not respect the minimum Studio size");
+        window.Bounds=start;
+        Console.WriteLine("Bottom-right Studio grip resized both axes with the top left fixed.");
+        return grip;
     }
     internal static void ExerciseDesktop(string[] args){
         Application.EnableVisualStyles();
@@ -40,8 +66,9 @@ partial class Bridge {
                 var web=app.desktop.CoreWebView2;
                 await Until(()=>Task.FromResult(app.expansion==null),"expanded window geometry");
                 var studioBounds=app.monitor.Bounds;
+                var grip=TestResizeCorner(app.monitor);
                 await web.ExecuteScriptAsync("document.querySelector('[data-window=maximize]').click()");
-                await Until(()=>Task.FromResult(app.StudioMaximized&&app.monitor.Bounds==Screen.FromControl(app.monitor).WorkingArea&&app.monitor.Region==null&&app.monitor.Padding.Left==0),"maximize to working area");
+                await Until(()=>Task.FromResult(app.StudioMaximized&&app.monitor.Bounds==Screen.FromControl(app.monitor).WorkingArea&&app.monitor.Region==null&&app.monitor.Padding.Left==0&&!grip.Visible),"maximize to working area");
                 await Until(async()=>await web.ExecuteScriptAsync("document.querySelector('[data-window=maximize]').title==='Restore Down'")=="true","restore icon");
                 await web.ExecuteScriptAsync(@"(()=>{const fixture=document.createElement('div');fixture.id='result';
                     fixture.innerHTML='<div class=asset id=peekFixture><img class=original style=""width:100px;height:100px""></div>';
@@ -56,7 +83,7 @@ partial class Bridge {
                 await web.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent","{\"type\":\"mouseReleased\",\"button\":\"left\",\"buttons\":0,\"clickCount\":1,\"x\":190,\"y\":230}");
                 await Until(()=>Task.FromResult(!app.beforeFullscreen.HasValue&&app.StudioMaximized&&app.monitor.Bounds==Screen.FromControl(app.monitor).WorkingArea),"release back to maximized");
                 await web.ExecuteScriptAsync("document.querySelector('#peekFixture').parentElement.remove();document.querySelector('[data-window=maximize]').click()");
-                await Until(()=>Task.FromResult(!app.StudioMaximized&&app.monitor.Bounds==studioBounds&&app.monitor.Padding.Left>0),"restore after maximize");
+                await Until(()=>Task.FromResult(!app.StudioMaximized&&app.monitor.Bounds==studioBounds&&app.monitor.Padding.Left>0&&grip.Visible),"restore after maximize");
                 Console.WriteLine("Maximize, hold for full screen, mouse release and restore passed.");
                 Console.WriteLine("Windows WebView2 prefers reduced motion: "+await web.ExecuteScriptAsync("matchMedia('(prefers-reduced-motion: reduce)').matches"));
                 await web.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia","{\"features\":[{\"name\":\"prefers-reduced-motion\",\"value\":\"reduce\"}]}");
@@ -102,9 +129,9 @@ partial class Bridge {
                 await web.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia","{\"features\":[]}");
                 Console.WriteLine("Desktop loading wave animated with reduced motion enabled.");
                 await web.ExecuteScriptAsync("CivitaiBrowser.open({id:'desktop-fixture',type:'image',width:320,height:480,credit:'Fixture',tags:[],resources:[],reactions:[],stats:{},path:'',prompt:'A vase'},[]);document.querySelector('.desktopImageFullscreen').click()");
-                await Until(()=>Task.FromResult(app.beforeFullscreen.HasValue&&app.monitor.Bounds==Screen.FromControl(app.monitor).Bounds&&app.monitor.Region==null),"monitor fullscreen without frame");
+                await Until(()=>Task.FromResult(app.beforeFullscreen.HasValue&&app.monitor.Bounds==Screen.FromControl(app.monitor).Bounds&&app.monitor.Region==null&&!grip.Visible),"monitor fullscreen without frame");
                 await web.ExecuteScriptAsync("document.querySelector('.desktopFullscreenExit').click()");
-                await Until(()=>Task.FromResult(!app.beforeFullscreen.HasValue&&app.monitor.Bounds==studioBounds),"studio window restored after fullscreen");
+                await Until(()=>Task.FromResult(!app.beforeFullscreen.HasValue&&app.monitor.Bounds==studioBounds&&grip.Visible),"studio window restored after fullscreen");
                 await web.ExecuteScriptAsync("document.querySelector('.civitaiClose').click()");
                 await Until(async()=>await web.ExecuteScriptAsync("document.querySelector('#desktopChatModel').options.length===2")=="true","installed local chat models");
                 if(app.chatModels.Items.Count!=2)throw new Exception("Compact panel chat models missing");
@@ -173,7 +200,7 @@ partial class Bridge {
                 var processId=web.BrowserProcessId;
                 await web.ExecuteScriptAsync("window.parkMarker=42");
                 app.CollapseDesktop();
-                await Until(()=>Task.FromResult(!app.expanded&&app.desktop!=null&&web.IsSuspended&&app.compactPanel.Visible),"collapse suspended");
+                await Until(()=>Task.FromResult(!app.expanded&&app.desktop!=null&&web.IsSuspended&&app.compactPanel.Visible&&!grip.Visible),"collapse suspended");
                 var processes=web.Environment.GetProcessInfos().Select(info=>System.Diagnostics.Process.GetProcessById(info.ProcessId)).ToList();
                 try{
                     var cpuStart=processes.Sum(p=>p.TotalProcessorTime.TotalMilliseconds);

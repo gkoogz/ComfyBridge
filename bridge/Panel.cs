@@ -171,6 +171,33 @@ partial class Bridge {
     // Windows never paints a second non-client frame around the custom chrome.
     sealed class BridgeWindow : Form {
         Point origin,edge;Rectangle initial;
+        Control corner;
+        Control CreateCorner(){
+            // A triangular sibling sits above WebView2 and leaves the adjacent controls clickable.
+            int side=(int)Math.Round(30*DeviceDpi/96.0);
+            var grip=new Control{Size=new Size(side,side),Anchor=AnchorStyles.Right|AnchorStyles.Bottom,
+                TabStop=false,Cursor=Cursors.SizeNWSE,AccessibleName="Resize Studio",AccessibleRole=AccessibleRole.Grip,
+                BackColor=Ink,ForeColor=Color.FromArgb(133,153,163)};
+            using(var path=new GraphicsPath()){
+                path.AddPolygon(new[]{new Point(side,0),new Point(0,side),new Point(side,side)});
+                grip.Region=new Region(path);
+            }
+            var idle=grip.ForeColor;
+            grip.MouseEnter+=(s,e)=>grip.ForeColor=Mint;
+            grip.MouseLeave+=(s,e)=>grip.ForeColor=idle;
+            grip.Paint+=(s,e)=>{
+                var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
+                g.ScaleTransform(grip.Width/30f,grip.Height/30f);
+                using(var pen=new Pen(grip.ForeColor,1.8f){StartCap=LineCap.Round,EndCap=LineCap.Round}){
+                    for(int n=5;n<=15;n+=5)g.DrawLine(pen,25-n,25,25,25-n);
+                }
+            };
+            grip.MouseDown+=(s,e)=>{
+                if(e.Button==MouseButtons.Left)BeginResize(PointToClient(grip.PointToScreen(e.Location)));
+            };
+            Controls.Add(grip);
+            return grip;
+        }
         internal void MaximizeStudio(){
             // The borderless host needs explicit work-area bounds to leave the taskbar visible.
             var screen=Screen.FromControl(this);
@@ -178,18 +205,35 @@ partial class Bridge {
             MaximizedBounds=work;
             WindowState=FormWindowState.Maximized;
         }
-        internal void EnableGrip(bool enabled){Capture=false;edge=Point.Empty;Padding=new Padding(enabled?5:0);Cursor=Cursors.Default;}
+        internal void EnableGrip(bool enabled){
+            Capture=false;edge=Point.Empty;Padding=new Padding(enabled?5:0);Cursor=Cursors.Default;
+            if(!enabled){if(corner!=null)corner.Hide();return;}
+            if(corner==null)corner=CreateCorner();
+            corner.Location=new Point(ClientSize.Width-corner.Width,ClientSize.Height-corner.Height);
+            corner.BringToFront();corner.Show();
+        }
         internal Point GripAt(Point p){
             int grip=Padding.Left;if(grip==0)return Point.Empty;
+            if(corner!=null&&p.X-corner.Left>=ClientSize.Height-1-p.Y)return new Point(1,1);
             return new Point(p.X<grip?-1:p.X>=ClientSize.Width-grip?1:0,p.Y<grip?-1:p.Y>=ClientSize.Height-grip?1:0);
         }
-        protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button!=MouseButtons.Left)return;
-            edge=GripAt(e.Location);if(edge.IsEmpty)return;initial=Bounds;origin=PointToScreen(e.Location);Capture=true;}
+        static Cursor GripCursor(Point hit){
+            if(hit.X==0)return hit.Y==0?Cursors.Default:Cursors.SizeNS;
+            if(hit.Y==0)return Cursors.SizeWE;
+            return hit.X==hit.Y?Cursors.SizeNWSE:Cursors.SizeNESW;
+        }
+        void BeginResize(Point p){
+            edge=GripAt(p);if(edge.IsEmpty)return;
+            initial=Bounds;origin=PointToScreen(p);Cursor=GripCursor(edge);Capture=true;
+        }
+        protected override void OnMouseDown(MouseEventArgs e){
+            base.OnMouseDown(e);if(e.Button==MouseButtons.Left)BeginResize(e.Location);
+        }
         protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);Capture=false;edge=Point.Empty;}
         protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture)edge=Point.Empty;}
         protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);
             if(!Capture||edge.IsEmpty){
-                var hit=GripAt(e.Location);Cursor=hit.X==0?(hit.Y==0?Cursors.Default:Cursors.SizeNS):hit.Y==0?Cursors.SizeWE:hit.X==hit.Y?Cursors.SizeNWSE:Cursors.SizeNESW;return;
+                Cursor=GripCursor(GripAt(e.Location));return;
             }
             var screen=PointToScreen(e.Location);int dx=screen.X-origin.X,dy=screen.Y-origin.Y;
             int w=Math.Max(MinimumSize.Width,initial.Width+edge.X*dx),h=Math.Max(MinimumSize.Height,initial.Height+edge.Y*dy);
