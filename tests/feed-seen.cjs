@@ -62,6 +62,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
  const refreshCall=await p.evaluate(()=>seenCalls.filter(c=>c.route==='browse/feed'&&c.body.channel==='mix').at(-1));
  assert(refreshCall.body.refresh);assert(refreshCall.body.seen.includes(id));
  await p.evaluate(()=>{holdRefresh=false;releaseFresh();});
+ await p.waitForFunction(()=>!document.querySelector('#browseRefresh').classList.contains('refreshing'));
  await p.waitForSelector('#browseFeed .browseTile');
  assert(await p.locator('#browseFeed .browseTile').evaluateAll(es=>es.every(e=>Number(e.browseItem.id)>200)));
  // Explicit collections are allowed to show a viewed image.

@@ -1117,6 +1117,28 @@ bookmarks are ordered by the new collection ID. If a creation attempt
 returned an ambiguous result, the action is retained and is never blindly
 repeated. Upstream social writes are performed by the PC with the existing API governor.
 
+### Android For You reserve (Beta 169)
+
+When the phone has a synced Civitai key, For You reads Civitai directly. Its
+own Cache Storage reserve is scoped by paired PC and Civitai account. It aims
+for 200 eligible posts and starts refilling at 150. The next 25 keep their
+place while new picks move ahead of older entries. Unseen items expire after
+7 to 14 days without becoming viewed. Posts waiting for the nine intervening
+artist slots stay in a separate bounded pool. The PC bank and the cursors for
+individual feeds remain independent.
+
+The phone prepares the current preview and 25 ahead, keeping about 8 to 12
+cards in the scrolling view ahead of the user. Original images, avatars and
+prompt lookups have lower priority. This is a metadata reserve with a smaller
+media cache. A restart without connectivity can display cached previews,
+but cannot download uncached media. Phone API reads are serialized at least
+900 ms apart. Refill slows once the preview window is supplied, backs off
+after three unproductive pages and pauses away from For You or after two
+idle minutes. Library sync takes priority over background transfers.
+
+Run `node tests/phone-feed.cjs` for simulated repeated artists, refill thresholds,
+request ordering, cold restart without either server and empty-page backoff.
+
 ## Manual tag votes
 
 Browse records each tag vote locally and updates the displayed weight at

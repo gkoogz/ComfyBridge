@@ -144,7 +144,7 @@ const CivitaiBrowser=(()=>{
     feed[index]=item;viewedTiles.unobserve(el);nearDetails.unobserve(el);el.replaceWith(tile(item));stale.splice(stale.indexOf(el),1);unused.splice(unused.indexOf(item),1);queueDetail(item,true);
    }
    if(ticket===session&&view.kind==='mix'){const spaced=spacedArtists(unused,feed);feed.push(...spaced);paintFeed(spaced);saveSnapshot();warm();}
-  }catch{/* Keep the cached image if replacement cannot be fully prepared. */}finally{replacingCache=false;checkBottom();}
+  }catch{/* Keep the cached image if replacement cannot be fully prepared. */}finally{replacingCache=false;if(phoneBank&&bankActive(phoneBank))updateReserve(phoneBank);checkBottom();}
  }
  let lastActivity=0,lastActivitySaved=0,suspended=null,pendingCreator=null;
  let personalTags={},personalTagsAt=0,personalTagAccount='';const lastTagAdjust=new Map();
@@ -219,16 +219,17 @@ const CivitaiBrowser=(()=>{
   markActivity();
  }
  async function feedPage(selected,position,seen,refresh=false){
-  if(selected==='mix'){loadSeen();seen=[...new Set([...seen,...seenPosts])];}
+  if(selected==='mix')loadSeen();
   if(selected.startsWith('collection:pending-')){
    const id=selected.slice('collection:'.length);
    return {account,items:uniqueItems(allItems()).filter(item=>membershipIds(overlaySocial(item).collections).includes(id)),nextCursor:''};
   }
   if(directReady()){
-   try{return await directFeed(selected,position,seen);}
+   try{return selected==='mix'?await phonePage(refresh):await directFeed(selected,position,seen);}
    catch(error){if(!connected||directReady())throw error;}
   }
   if(!connected)throw Error('Saved Browse is available. Reconnect to sync the Civitai key.');
+  if(selected==='mix')seen=[...new Set([...seen,...seenPosts])];
   if(position.startsWith('phone-'))position='';
   try{return await api('browse/feed',{channel:selected,cursor:position,seen:seen.slice(-5000),refresh,bank:selected==='mix',requestId:crypto.randomUUID()});}
   catch(error){
@@ -390,6 +391,7 @@ const CivitaiBrowser=(()=>{
   }
   if(!keepViewer&&viewer&&isBanned(viewer.item))close();
   paintCollections();saveSnapshot();
+  if(phoneBank&&bankActive(phoneBank)){updateReserve(phoneBank);schedulePhoneWindow();}
   if(view.kind!=='mix')try{
    const saved=JSON.parse(localStorage.getItem(scope())||'null');
    if(saved?.account===account){saved.status.bans=status?.bans||[];saved.feed=(saved.feed||[]).filter(i=>!isBanned(i));saved.strip=(saved.strip||[]).filter(i=>!isBanned(i));localStorage.setItem(scope(),JSON.stringify(saved));}
@@ -499,6 +501,12 @@ const CivitaiBrowser=(()=>{
   clearTimeout(launchTimer);launchTimer=setTimeout(async()=>{
    if(!connected||document.hidden)return;
    if(syncing||filling||originalTransfers.size||launchRunning){launchWarm(3000);return;}
+   // Before the first visit, the direct account may still be in the snapshot.
+   // Its previews are already on disk. Don't fetch a second window from the PC.
+   if(!account&&page!=='browse'&&window.Native?.offlineBrowseReady){
+    const key=scope(),owner=savedJSON(key)?.account||savedJSON(key+':stash')?.account;
+    if(owner&&Native.offlineBrowseReady(owner))return;
+   }
    if(directReady()){if(page==='browse')warm();launchWarm(10000);return;}
    if(page==='browse'){refreshBank().catch(()=>{});warm();launchWarm(10000);return;}
    launchRunning=true;const bound=epoch;
@@ -514,20 +522,100 @@ const CivitaiBrowser=(()=>{
   },delay);
  }
  function pauseMedia(){warmRevision++;for(const c of mediaControllers.values())c.abort();}
+ // Maintain an independent preview window even when the current cards are
+ // decoding. The 1.5-screen sentinel remains the fallback for other feeds.
+ function schedulePhoneWindow(){
+  if(windowTimer||page!=='browse'||view.kind!=='mix'||document.hidden)return;
+  windowTimer=setTimeout(async()=>{
+   windowTimer=0;
+   if(!phoneMix()||viewer||document.hidden||page!=='browse'||!$('#browseFeed'))return;
+   const bank=await reserve();
+   if(!bankActive(bank)||viewer)return;
+   const next=upcoming();
+   if(!busy&&!refreshing&&!replacingCache&&bank.ready.length&&next.length<=PhoneFeed.DECODE-2){
+    // A previous PC cursor or retry deadline doesn't block a local draw.
+    feedEnded=false;feedWaitUntil=0;loadFeed();return;
+   }
+   refill(bank);
+   if(!backgroundAllowed())return;
+   const windowItems=uniqueItems([...next,...bank.ready]).slice(0,PhoneFeed.PREVIEWS+1);
+   fullWindow=windowItems;
+   const key=windowItems.map(i=>i.id).join(',');
+   if(bank.window!==key){
+    bank.window=key;
+    registerMedia(windowItems);
+   }
+   if(!bank.checkAt||Date.now()>=bank.checkAt||bank.warmed!==key){
+    bank.checkAt=Date.now()+3000;bank.warmed=key;warmPhoneMedia(bank);
+   }
+  },60);
+ }
+ async function warmPhoneMedia(bank){
+  if(bank.warming)return;
+  bank.warming=true;
+  const ticket=session,allowed=()=>ticket===session&&!viewer&&phoneBank===bank&&backgroundAllowed();
+  try{
+   // Workers re-read the window after each transfer. Advancing the feed never
+   // cancels an image that a visible card may already be awaiting.
+   async function worker(){
+    while(allowed()){
+     const url=fullWindow.map(i=>path(i.path)).find(u=>!assetCache.has(u)&&!imageRequests.has(u)&&!(mediaFailures.get(u)>Date.now()));
+     if(!url)break;
+     try{await imageBlob(url,false,true);}catch(e){if(e.name==='AbortError')return;}
+    }
+   }
+   await Promise.all([worker(),worker()]);
+   if(!allowed())return;
+   for(const item of fullWindow.slice(0,4))queueDetail(item);
+   if(!bank.extras){
+    bank.extras=true;
+    warmPhoneExtras(allowed).catch(()=>{}).finally(()=>{bank.extras=false;});
+   }
+   if(!allowed())return;
+   if(!bank.trimAt||Date.now()>=bank.trimAt){
+    bank.trimAt=Date.now()+15000;
+    await trimImages();
+   }
+   if(allowed())runDetails();
+  }finally{
+   bank.warming=false;
+   if(bankActive(bank)&&!viewer){
+    clearTimeout(warmTimer);warmTimer=setTimeout(schedulePhoneWindow,3000);
+   }
+  }
+ }
+ async function warmPhoneExtras(allowed){
+  const idle=()=>allowed()&&fullWindow.every(i=>assetCache.has(path(i.path))||mediaFailures.get(path(i.path))>Date.now());
+  for(const item of fullWindow.slice(0,3)){
+   if(!idle())return;
+   if(item.type!=='video')try{await imageBlob(path(item.fullPath),false,true);}catch{}
+  }
+  for(const item of strip.slice(0,20)){
+   if(!idle())return;
+   try{await imageBlob(path(item.path),false,true);}catch{}
+  }
+  for(const item of fullWindow){
+   if(!idle())return;
+   rememberAvatar(item);try{await avatarURL(item.creatorId);}catch{}
+  }
+ }
  function warm(){
+  if(!viewer&&phoneMix()){schedulePhoneWindow();return;}
   if(scrollMoving()){afterScroll('warm',warm);return;}
-  if(fullWarmRunning&&upcoming()[0]?.id!==fullWindow[0]?.id)pauseMedia();
+  if(fullWarmRunning&&!phoneMix()&&upcoming()[0]?.id!==fullWindow[0]?.id)pauseMedia();
   clearTimeout(warmTimer);warmTimer=setTimeout(async()=>{
    if(!available()||view.kind==='preferences')return;
+   if(phoneMix()&&!viewer){schedulePhoneWindow();return;}
    if(scrollMoving()){afterScroll('warm',warm);return;}
    if(!backgroundAllowed()){warmTimer=setTimeout(warm,1000);return;}
    if(fullWarmRunning)return;
    fullWarmRunning=true;const ticket=session,revision=warmRevision;
    try{
-    // Metadata lookahead costs no upstream request; selection runs on the PC.
+    // The bridge bank is only used outside direct mode.
     await refreshBank();if(ticket!==session||!backgroundAllowed())return;
     const next=upcoming(),isMix=view.kind==='mix'&&(!viewer||viewer.list===feed);
-    fullWindow=uniqueItems([...next,...(isMix&&!directReady()?bankAhead:[])]).filter(i=>!isBanned(i)&&(!isMix||!isMuted(i))).slice(0,isMix?25:12);
+    const limit=isMix?(directReady()?3:25):12;
+    fullWindow=uniqueItems([...next,...(isMix&&!directReady()?bankAhead:[])]).filter(i=>!isBanned(i)&&(!isMix||!isMuted(i))).slice(0,limit);
     registerMedia([...fullWindow,...strip.slice(0,20)]);
     const fullTask=parallelMedia(fullWindow,async item=>{
      if(ticket!==session||revision!==warmRevision||!backgroundAllowed())return;
@@ -602,7 +690,7 @@ const CivitaiBrowser=(()=>{
  pullToRefresh();
  const imagesNear=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){imagesNear.unobserve(e.target);cachedImage(e.target);}}),{rootMargin:'250px'});
  function hydrate(root){root.querySelectorAll('img').forEach(img=>{img.addEventListener('error',()=>{img.classList.add('failed');img.alt='Preview unavailable · tap to retry';},{once:true});imagesNear.observe(img);});}
- function reset(){bankAhead=[];bankChecked=0;bankUnsupported=false;fullWindow=[];feed=[];strip=[];cursor='';stripCursor='';channel='';stripResume=false;emptyPages=0;}
+ function reset(){stopPhoneBank();bankAhead=[];bankChecked=0;bankUnsupported=false;fullWindow=[];feed=[];strip=[];cursor='';stripCursor='';channel='';stripResume=false;emptyPages=0;}
  function directReady(){return !!(account&&window.Native?.offlineBrowseReady?.(account));}
  function available(){return page==='browse'&&!document.hidden&&(connected||directReady());}
  function offlineRPC(operation,args){
@@ -611,23 +699,125 @@ const CivitaiBrowser=(()=>{
    Native.offlineBrowseRead(id,account,operation,JSON.stringify(args));
   });
  }
- const directSessions=new Map();let directReads=Promise.resolve(),lastDirectRead=0;
- function phoneRead(operation,args){
-  const owner=account,pair=scope();
-  const request=directReads.then(async()=>{
-   await new Promise(resolve=>setTimeout(resolve,Math.max(0,900+lastDirectRead-Date.now())));
-   if(document.hidden||account!==owner||scope()!==pair)throw Error('Browse connection changed.');
-   lastDirectRead=Date.now();
+ const directSessions=new Map(),dispatchRead=PhoneFeed.reader(900);
+ function phoneRead(operation,args,priority=0,stillNeeded=()=>true){
+  const owner=account,pair=scope(),valid=()=>!document.hidden&&account===owner&&scope()===pair;
+  return dispatchRead(priority,()=>valid()&&stillNeeded(),async()=>{
    const data=await offlineRPC(operation,args);
-   if(account!==owner||scope()!==pair)throw Error('Browse account changed.');
+   if(!valid())throw Error('Browse account changed.');
    return data;
   });
-  directReads=request.catch(()=>{});
-  return request;
  }
- async function directFeed(channel,position,seen){
+ let phoneBank=null,refillTimer=0,windowTimer=0;
+ function phoneMix(){return view.kind==='mix'&&directReady();}
+ function bankActive(bank){
+  return bank===phoneBank&&page==='browse'&&!document.hidden&&view.kind==='mix'&&
+   account===bank.owner&&scope()===bank.pair&&directReady();
+ }
+ function stopPhoneBank(){
+  clearTimeout(refillTimer);clearTimeout(windowTimer);windowTimer=0;
+  phoneBank=null;
+ }
+ function eligiblePhoneItem(item){
+  return item.path==='model-preview/browse/'+account+'/'+item.id+'/thumb'&&
+   !seenPosts.has(item.id)&&!isBanned(item)&&!isMuted(item);
+ }
+ function updateReserve(bank,items=[]){
+  if(!bank.initialized)return;
+  const wasFilling=bank.filling;
+  bank.update(feed,items.map(compactItem),eligiblePhoneItem);
+  // Re-roll after 50 draws with the latest follows, weights and timeouts.
+  if(!wasFilling&&bank.filling){
+   const state=directSessions.get(bank.cursor);
+   if(state)state.reselect=true;
+  }
+  const unseen=feed.slice(-PhoneFeed.PREVIEWS).filter(i=>i.reserveUntil&&eligiblePhoneItem(i)).map(compactItem);
+  bank.save(unseen);
+ }
+ async function reserve(){
+  const pair=scope(),owner=account;
+  if(!phoneBank||phoneBank.owner!==owner||phoneBank.pair!==pair){
+   stopPhoneBank();
+   const bank=phoneBank=new PhoneFeed.Reserve('/phone-feed/'+encodeURIComponent(pair)+'/'+owner,artistKeys);
+   Object.assign(bank,{owner,pair,next:0});
+   bank.restored=bank.restore().then(()=>{
+    if(bank===phoneBank&&account===owner){
+     bank.update(feed,[],eligiblePhoneItem);bank.initialized=true;
+    }
+   });
+  }
+  const bank=phoneBank;await bank.restored;
+  return bank;
+ }
+ // One source page at a time. A dry or rate-limited source cannot start an
+ // unbounded scan. Relax the cadence once the preview window is supplied.
+ function fillReserve(bank,urgent=false){
+  if(bank.loading)return bank.loading;
+  if(!bankActive(bank)||Date.now()<bank.retry)return Promise.resolve();
+  const active=()=>bankActive(bank)&&!viewer&&(urgent||backgroundAllowed());
+  bank.loading=(async()=>{
+   try{
+    const r=await directFeed('mix',bank.cursor,[],urgent?0:1,active);
+    if(!bankActive(bank))return;
+    bank.cursor=r.nextCursor;bank.exhausted=!bank.cursor;
+    bank.retry=0;
+    const previous=bank.ready.length;
+    updateReserve(bank,r.items);
+    bank.dry=bank.ready.length>previous?0:bank.dry+1;
+    if(!bank.cursor||bank.dry>=3){
+     bank.retry=Date.now()+(!bank.cursor?60000:Math.min(60000,4000*2**(bank.dry-3)));
+    }
+    bank.next=Date.now()+(bank.ready.length<PhoneFeed.PREVIEWS?0:3000);
+   }catch(e){
+    if(!active())return;
+    bank.exhausted=false;
+    const seconds=Number(/Retry in (\d+)/i.exec(e.message)?.[1])||Math.min(60,5*2**Math.min(4,bank.dry++));
+    bank.retry=Date.now()+seconds*1000;
+    if(!feed.length&&!bank.ready.length)handleReadError(e,'feed');
+   }finally{
+    bank.loading=null;
+    if(bankActive(bank))schedulePhoneWindow();
+   }
+  })();
+  return bank.loading;
+ }
+ function refill(bank){
+  clearTimeout(refillTimer);
+  if(!bankActive(bank)||!bank.filling||bank.loading||viewer||activityAge()>120000)return;
+  const soon=Math.max(bank.next,bank.retry)-Date.now();
+  if(soon>0||!backgroundAllowed()){
+   refillTimer=setTimeout(()=>refill(bank),Math.max(soon,500));return;
+  }
+  fillReserve(bank,bank.ready.length<PhoneFeed.PREVIEWS);
+ }
+ async function phonePage(refresh){
+  const bank=await reserve();
+  if(!bankActive(bank))throw Error('Browse connection changed.');
+  if(refresh){
+   if(bank.loading)await bank.loading;
+   if(!bankActive(bank))throw Error('Browse connection changed.');
+   bank.cursor='';bank.dry=0;bank.next=0;
+   if(bank.exhausted)bank.retry=0;
+  }
+  if(bank.ready.slice(0,PhoneFeed.PAGE).some(item=>item.reserveUntil<=Date.now()||!eligiblePhoneItem(item))){
+   updateReserve(bank);
+  }
+  if(!bank.ready.length||refresh)await fillReserve(bank,true);
+  if(!bankActive(bank))throw Error('Browse connection changed.');
+  const count=refresh?PhoneFeed.PAGE:Math.max(1,PhoneFeed.PAGE-upcoming().length);
+  const items=bank.ready.slice(0,count);registerMedia(items);
+  return {account,items,nextCursor:'phone-reserve',reserve:true};
+ }
+ async function directFeed(channel,position,seen,priority=0,stillNeeded){
   const owner=account;let state=directSessions.get(position);
-  if(!state||state.account!==owner||state.channel!==channel){
+  if(!state||state.account!==owner||state.channel!==channel||state.reselect){
+   // Keep paging matching sources rather than buying their first page again
+   // each refill. A manual refresh always starts a new session.
+   const offsets=new Map();
+   if(state?.reselect&&state.account===owner&&state.channel===channel){
+    for(const s of state.sources)if(!s.done&&s.next!=null)offsets.set(JSON.stringify(s.filters),s.next);
+    directSessions.delete(position);
+   }
    const id='phone-'+crypto.randomUUID(),rows=BrowseReplica.effective(BrowseReplica.load(scope(),owner));
    const votes=tagVoteState(),known=new Set();
    for(const row of rows)if(row.kind==='tag'){
@@ -639,7 +829,7 @@ const CivitaiBrowser=(()=>{
     disabled:r.disabled||r.kind==='creator'&&muted[r.id]?.until>Date.now()/1000}));
    const follows=(status?.followingIds||[]).filter(id=>!bans.has('creator:'+id)&&!(muted[id]?.until>Date.now()/1000));
    const loras=(catalog?.listings||[]).filter(i=>i.kind==='loras'&&!i.archived&&/^\d+$/.test(i.versionId));
-   state={id,account:owner,channel,turn:0,sources:BrowseReplica.sources(channel,eligible,follows,status?.curations,loras).map(s=>({...s,done:false,next:null}))};
+   state={id,account:owner,channel,turn:0,sources:BrowseReplica.sources(channel,eligible,follows,status?.curations,loras).map(s=>({...s,done:false,next:offsets.get(JSON.stringify(s.filters))??null}))};
    directSessions.set(id,state);
    while(directSessions.size>24)directSessions.delete(directSessions.keys().next().value);
   }
@@ -647,7 +837,7 @@ const CivitaiBrowser=(()=>{
   if(!available.length)return {account:owner,items:[],nextCursor:''};
   const source=available[state.turn%available.length];
   const raw=await phoneRead('images',{limit:32,sort:'Newest',browsingLevel:31,withMeta:true,withTags:true,include:['tagIds','profilePictures'],
-   ...source.filters,...(source.next==null?{}:{cursor:source.next})});
+   ...source.filters,...(source.next==null?{}:{cursor:source.next})},priority,stillNeeded);
   if(account!==owner)throw Error('Browse account changed.');
   state.turn++;source.done=raw.nextCursor==null||raw.nextCursor===source.next;source.next=raw.nextCursor;
   const excluded=new Set(seen.map(String)),items=(raw.items||[]).map(i=>BrowseReplica.normalize(owner,i)).filter(i=>i&&!excluded.has(i.id)&&
@@ -655,14 +845,14 @@ const CivitaiBrowser=(()=>{
   if(channel.startsWith('collection:')&&status?.collectionIndex){
    const id=channel.split(':')[1];for(const item of items){const existing=status.collectionIndex[item.id]||[];if(!existing.includes(id))status.collectionIndex[item.id]=[...existing,id];}
   }
-  registerMedia(items);
+  if(channel!=='mix')registerMedia(items);
   return {account:owner,items,nextCursor:state.sources.some(s=>!s.done)?state.id:''};
  }
  async function readDetail(item,prefetch){
   const owner=account;
   if(directReady()){
    try{
-    const generation=await phoneRead('detail',{id:Number(item.id)});
+    const generation=await phoneRead('detail',{id:Number(item.id)},prefetch?2:0);
     const detail={...item,...BrowseReplica.generation(generation)};
     if(!prefetch&&(!item.tagsKnown||item.tags?.some(t=>!t.name||t.name==='Tag '+t.id))){
      try{
@@ -768,7 +958,7 @@ const CivitaiBrowser=(()=>{
   if(!$('#browseError')?.textContent||/while connecting|connect to (?:your |the )?pc/i.test($('#browseError').textContent))savedNotice('Standalone Browse · changes sync when the PC reconnects');
   if(view.kind==='mix'&&strip.length<20)loadStrip();
   if(!feed.length)loadFeed();
-  observeMore();checkBottom();
+  observeMore();warm();checkBottom();
  }
  function savedNotice(text=''){
   const el=$('#browseError');if(el){el.classList.remove('warning');el.classList.add('muted');el.textContent=text;}
@@ -799,7 +989,7 @@ const CivitaiBrowser=(()=>{
      $('#browseConnected').hidden=false;
      if(!feed.length)loadFeed();
      if(channel&&(!strip.length||stripResume))loadStrip();
-     observeMore();
+     observeMore();warm();
     }
     await refreshingStatus;if(ticket!==session||!connected||!available())return;
     $('#browseConnected').hidden=false;savedNotice();
@@ -818,7 +1008,7 @@ const CivitaiBrowser=(()=>{
   }
   if(!directReady()){
    ++session;cursor='';stripCursor='';stripResume=true;busy=false;stripBusy=false;feedEnded=false;emptyPages=0;feedWaitUntil=0;
-   directSessions.clear();for(const entry of history){entry.cursor='';entry.feedEnded=false;}
+   stopPhoneBank();directSessions.clear();for(const entry of history){entry.cursor='';entry.feedEnded=false;}
   }
   setTimeout(()=>{
    if(value){replicaChecked=0;socialSoon(0);resumeOnline().then(()=>{syncReplica(true).catch(()=>{});flushSeen();checkBottom();});}
@@ -916,7 +1106,7 @@ const CivitaiBrowser=(()=>{
  }
  function tile(item,small=false){Object.assign(item,overlaySocial(item));rememberAvatar(item);registerMedia([item]);
   const el=document.createElement('article');
-  el.className=small?'browseThumb':'browseTile';el.browseItem=item;nearDetails.observe(el);
+  el.className=small?'browseThumb':'browseTile';el.browseItem=item;el.phoneFeed=!small&&view.kind==='mix'&&!!item.standalone;nearDetails.observe(el);
   if(!small&&view.kind==='mix'){if(item.restoredFeed)el.dataset.restored='true';viewedTiles.observe(el);}
   el.innerHTML='<button class="browseMedia" aria-label="Open '+esc(item.type)+' by '+esc(item.credit)+'">'+imageHTML(item)+(item.type==='video'?'<span class="browseVideo">▶</span>':'')+'</button>';
   if(!small&&view.kind==='mix')$('.browseMedia img',el)?.addEventListener('load',()=>watchExposure(el));
@@ -944,7 +1134,7 @@ const CivitaiBrowser=(()=>{
      if(!item.creatorId)Object.assign(item,(await fetchDetail(item)).item);
      const result=await action({account:boundAccount,kind:'timeout',creatorId:item.creatorId,name:item.credit});
      if(account!==boundAccount)return;muted[result.creatorId]={until:result.until,name:item.credit};
-     if(view.kind==='mix'){feed=feed.filter(i=>!isMuted(i));$$('.browseTile').forEach(el=>{if(isMuted(el.browseItem))el.remove();});saveSnapshot();observeMore();}
+     if(view.kind==='mix'){feed=feed.filter(i=>!isMuted(i));$$('.browseTile').forEach(el=>{if(isMuted(el.browseItem))el.remove();});saveSnapshot();observeMore();if(phoneBank){updateReserve(phoneBank);schedulePhoneWindow();}}
      toast(item.credit+' silenced in For you for 2 hours');
     }catch(error){toast(error.message);}finally{b.disabled=false;}
    });
@@ -991,7 +1181,7 @@ const CivitaiBrowser=(()=>{
   $('#main').replaceChildren(...saved.nodes);dockSubjectHeading();
   if(view.kind==='mix'){feed=feed.filter(i=>!isMuted(i));$$('.browseTile').forEach(el=>{if(isMuted(el.browseItem))el.remove();});saveSnapshot();}
   pruneBanned();paintSocial();revealFeedCards($('#browseFeed'));$('#workspace').scrollTop=saved.scroll;
-  if(view.kind!=='preferences')observeMore();else paintPreferences();
+  if(view.kind!=='preferences'){observeMore();warm();}else paintPreferences();
   return true;
  }
  function feedLead(){return Math.round(($('#workspace')?.clientHeight||innerHeight)*1.5);}
@@ -1003,7 +1193,7 @@ const CivitaiBrowser=(()=>{
   }
   BrowseLoader.attach($('#browseMore'),$('#workspace'),()=>page==='browse'&&!viewer&&!backLayer&&!collectionPopup&&!$('#drawer').classList.contains('open'));
   if(!$('#browseMore')||feedEnded)return;
-  observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&emptyPages<2)loadFeed();},{root:$('#workspace'),rootMargin:feedLead()+'px 0px'});
+  observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&emptyPages<2){if(phoneMix())schedulePhoneWindow();else loadFeed();}},{root:$('#workspace'),rootMargin:feedLead()+'px 0px'});
   observer.observe($('#browseMore'));pullerMotion.disconnect();pullerMotion.observe($('#browseMore'));
  }
  function openSubject(kind,id,name){
@@ -1177,15 +1367,23 @@ const CivitaiBrowser=(()=>{
    (async()=>{try{
     const img=$('.browseMedia img',el),url=el.cardURL;
     const object=url.startsWith('/model-preview/browse/')?await imageBlob(url):url;
-    await scrollOpportunity();
-    const decoded=new Image();decoded.src=object;await decoded.decode();
-    await scrollOpportunity();img.src=object;await img.decode();el.cardReady=true;
-   }catch{el.classList.add('cardFailed');}
+    if(!el.phoneFeed){
+     await scrollOpportunity();
+     const decoded=new Image();decoded.src=object;await decoded.decode();
+     await scrollOpportunity();
+    }
+    img.src=object;await img.decode();el.cardReady=true;
+   }catch(error){
+    if(error.name!=='AbortError'||!el.phoneFeed)el.classList.add('cardFailed');
+   }
    finally{el.preparing=false;cardLoading--;revealFeedCards(el.parentElement);afterScroll('puller',paintPuller);drainCardLoads();}})();
   }
  }
  function revealFeedCards(host){
-  if(!host)return;afterScroll(host,()=>commitFeedCards(host));
+  if(!host)return;
+  if(phoneMix()){
+   if(!host.revealFrame)host.revealFrame=requestAnimationFrame(()=>{host.revealFrame=0;commitFeedCards(host);});
+  }else afterScroll(host,()=>commitFeedCards(host));
  }
  function commitFeedCards(host){
   if(!host?.isConnected||host.id!=='browseFeed')return;
@@ -1196,7 +1394,7 @@ const CivitaiBrowser=(()=>{
   }
   if(!ready.length)return;
   const more=$('#browseMore'),section=host.closest('.civitaiBrowse'),viewport=$('#workspace').getBoundingClientRect();
-  const old=more?.getBoundingClientRect(),canAnimate=!viewer&&!document.hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const old=more?.getBoundingClientRect(),canAnimate=!scrollMoving()&&!viewer&&!document.hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
   const oldTop=more?.offsetTop,oldHeight=more?.offsetHeight;
   // One write phase, one layout read phase: no write/read loop for every card.
   for(const el of ready)el.classList.remove('cardPending');
@@ -1212,12 +1410,18 @@ const CivitaiBrowser=(()=>{
   if(visible.length)setTimeout(()=>{ghost?.remove();more?.classList.remove('pullCovered');visible.forEach(el=>el.classList.remove('cardArriving'));},190);
   FeedVideo.refresh();paintPuller();checkBottom();
  }
- function scheduleFeedBuild(host){afterScroll('feed-build',()=>{
-  if(!host?.isConnected)return;const queue=feedBuilds.get(host)||[],fragment=document.createDocumentFragment();
-  for(const item of queue.splice(0,3))fragment.append(tile(item));host.append(fragment);
-  wireAvatars($('.subjectHeading'));paintPuller();
-  if(queue.length)scheduleFeedBuild(host);
- });}
+ function scheduleFeedBuild(host){
+  if(host.buildFrame)return;
+  const build=()=>{
+   host.buildFrame=0;
+   if(!host?.isConnected)return;const queue=feedBuilds.get(host)||[],fragment=document.createDocumentFragment();
+   for(const item of queue.splice(0,3))fragment.append(tile(item));host.append(fragment);
+   wireAvatars($('.subjectHeading'));paintPuller();
+   if(queue.length)scheduleFeedBuild(host);
+  };
+  if(phoneMix())host.buildFrame=requestAnimationFrame(build);
+  else afterScroll('feed-build',build);
+ }
  function paintFeed(items){const host=$('#browseFeed');if(!host)return;
   const queue=feedBuilds.get(host)||[];queue.push(...items);feedBuilds.set(host,queue);scheduleFeedBuild(host);
  }
@@ -1226,13 +1430,16 @@ const CivitaiBrowser=(()=>{
  async function loadFeed(replace=false){
   replace=replace===true;
   if(!replace&&Date.now()<feedWaitUntil)return;
-  if(busy||(!replace&&(replacingCache||pendingCards()))||feedEnded||!available()||!$('#browseMore'))return;busy=true;const ticket=session;paintPuller();
-  try{const r=await feedPage(view.kind==='mix'?'mix':view.kind+':'+view.id+':'+view.filter,cursor,replace?[]:feed.map(i=>i.id),replace);await scrollOpportunity();if(ticket!==session)return;
+  if(busy||(!replace&&(replacingCache||(!phoneMix()&&pendingCards())))||feedEnded||!available()||!$('#browseMore'))return;busy=true;const ticket=session;paintPuller();
+  try{const r=await feedPage(view.kind==='mix'?'mix':view.kind+':'+view.id+':'+view.filter,cursor,replace?[]:feed.map(i=>i.id),replace);if(!r.reserve)await scrollOpportunity();if(ticket!==session)return;
    if(r.account!==account){reset();render();return;}
    let added=r.items.map(overlaySocial).filter(i=>!isBanned(i)&&!(view.kind==='mix'&&(isMuted(i)||seenPosts.has(i.id)))&&(replace||!feed.some(x=>x.id===i.id)));
    if(view.kind==='mix')added=spacedArtists(added,replace?[]:feed);
    if(replace&&added.length){await imageBlob(path(added[0].path));if(ticket!==session)return;feed=[];clearFeed();}
-   feed.push(...added);cursor=r.nextCursor||'';feedEnded=!r.nextCursor;paintFeed(added);saveSnapshot();warm();savedNotice(connected?'':'Standalone Browse · changes sync when the PC reconnects');
+   feed.push(...added);cursor=r.nextCursor||'';feedEnded=!r.nextCursor;
+   if(r.reserve&&phoneBank)updateReserve(phoneBank);
+   paintFeed(added);saveSnapshot();warm();savedNotice(connected?'':'Standalone Browse · changes sync when the PC reconnects');
+   if(r.reserve){feedWaitUntil=0;emptyPages=!added.length&&!feed.length&&phoneBank?.retry>Date.now()?2:0;return;}
    feedWaitUntil=r.limited?Date.now()+1000*Math.max(2,r.retryAfter||0):0;
    emptyPages=added.length?0:(r.limited?2:emptyPages+1);
    if(r.retryAfter){queueRetry('feed',r.retryAfter);if(!added.length)savedNotice('Showing saved items. Refreshing shortly…');}
@@ -1242,6 +1449,7 @@ const CivitaiBrowser=(()=>{
   finally{if(ticket===session){busy=false;paintPuller();checkBottom();}}
  }
  function checkBottom(){
+  if(view.kind==='mix'&&phoneBank){schedulePhoneWindow();return;}
   if(!available()||busy||replacingCache||pendingCards()||feedEnded||emptyPages>=(directReady()?4:2)||view.kind==='preferences')return;
   const more=$('#browseMore'),workspace=$('#workspace');
   if(more&&!more.hidden&&more.getBoundingClientRect().top<workspace.getBoundingClientRect().bottom+feedLead()){
@@ -1578,7 +1786,7 @@ const CivitaiBrowser=(()=>{
    delete current.inFlight;delete current.retryAt;saveSocial(current,queueKey);
    if(owner===account){
     acceptTagWeights({account:owner,...reply});
-    if(directReady()&&view.kind==='mix')cursor='';
+    if(phoneMix()){cursor='';if(phoneBank)phoneBank.cursor='';}
     if(view.kind==='preferences'&&view.loaded){
      for(const item of view.items)if(item.kind==='tag'){
       if(Object.hasOwn(reply.tagWeights,item.id))item.weight=reply.tagWeights[item.id];
@@ -1936,7 +2144,7 @@ const CivitaiBrowser=(()=>{
    });
   });
  }
- function close(restore=true){const prior=viewer;viewer=null;if(prior){prior.cancelEntry?.();prior.dispose?.();prior.el.remove();prior.source?.release?.();}document.body.classList.remove('civitaiViewerOpen');if(restore!==false){prior?.restoreWorkspace?.();prior?.options?.onClose?.();}}
+ function close(restore=true){const prior=viewer;viewer=null;if(prior){prior.cancelEntry?.();prior.dispose?.();prior.el.remove();prior.source?.release?.();}document.body.classList.remove('civitaiViewerOpen');if(restore!==false){prior?.restoreWorkspace?.();prior?.options?.onClose?.();if(prior&&phoneMix())schedulePhoneWindow();}}
  function metadataHTML(item,state){
   return (item.chosenBy?.kind==='lora'?discoveryHTML(item):'')+promptHTML(item,state)+'<h2>Resources</h2><div class="civitaiResourceHost">'+resourcesHTML(item.resources||[],item.chosenBy)+'</div><dl class="modelPreviewParameters">'+parametersHTML(item.parameters)+'</dl><div class="civitaiTagHost"></div>'+button('Open on Civitai ↗','data-origin');
  }

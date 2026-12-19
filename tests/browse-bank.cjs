@@ -34,7 +34,7 @@ async function waitCache(p,fn){for(let n=0;n<200;n++){if(await p.evaluate(fn))re
  const before=requests.filter(u=>u.endsWith('/full')).length;
  await p.evaluate(()=>navigate('browse'));await p.waitForSelector('.browseTile');
  assert(await p.evaluate(()=>calls.some(c=>c.route==='browse/feed'&&c.body.channel==='mix'&&c.body.bank===true)));
- await p.locator('.browseTile .browseMedia').nth(1).click();await p.waitForSelector('.modelPreviewHero video');
+ await p.locator('.browseTile .browseMedia').nth(1).click({position:{x:28,y:72}});await p.waitForSelector('.modelPreviewHero video');
  const video=p.locator('.modelPreviewHero video');assert((await video.getAttribute('src')).startsWith('blob:'));
  await video.evaluate(v=>{v.load();});await p.waitForFunction(()=>document.querySelector('.modelPreviewHero video').readyState>=1);
  await video.evaluate(v=>{v.currentTime=1;});await p.waitForFunction(()=>Math.abs(document.querySelector('.modelPreviewHero video').currentTime-1)<.1);
