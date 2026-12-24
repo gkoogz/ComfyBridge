@@ -1139,6 +1139,20 @@ idle minutes. Library sync takes priority over background transfers.
 Run `node tests/phone-feed.cjs` for simulated repeated artists, refill thresholds,
 request ordering, cold restart without either server and empty-page backoff.
 
+### Saving individual media (Beta 170)
+
+The download arrow beside the bookmark copies the full Browse image or video
+to the current device. Android publishes the completed file in DCIM/ComfyBridge.
+Windows Studio asks for a destination and stages the write beside it before
+replacing any existing file. The viewer reuses the full cached response or
+awaits the original request. A thumbnail or poster is never substituted.
+The file format comes from the media bytes. The local bridge acknowledges
+each 192 KiB chunk so even a large video stays within the message limit.
+Saving does not change collection membership or add a generation to Library.
+
+Run `node tests/browse-save.cjs` for both viewer layouts and the native desktop
+test for interrupted writes and file replacement.
+
 ## Manual tag votes
 
 Browse records each tag vote locally and updates the displayed weight at

@@ -29,7 +29,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
  await b.click();assert.equal(await b.locator('.spinner').count(),1);await p.evaluate(()=>prepareOK());
  await p.locator('[data-accept-download]').click();assert.equal(await b.locator('.spinner').count(),1);assert.equal(await b.getAttribute('aria-busy'),'true');
  await p.evaluate(()=>startOK());await p.waitForTimeout(50);assert.equal(await b.locator('.spinner').count(),1);
- await p.evaluate(()=>phase='installed');await p.waitForFunction(()=>document.querySelector('[data-civi-download]').getAttribute('aria-label')==='LoRA already in your library');
+ await p.evaluate(()=>phase='installed');await p.waitForFunction(()=>document.querySelector('[data-civi-download]').getAttribute('aria-label')==='Resource already in your library');
  assert.equal(await b.locator('.spinner').count(),0);assert.equal(await b.locator('svg').count(),1);assert(await b.isDisabled());
  assert.deepEqual(errors,[]);console.log('Browse download: immediate preparation/start spinner, stale-status race, confirmation/cancel, error retry and installed check passed.');
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exit(1);});

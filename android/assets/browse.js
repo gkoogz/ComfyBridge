@@ -521,7 +521,11 @@ const CivitaiBrowser=(()=>{
    }finally{launchRunning=false;launchWarm(10000);}
   },delay);
  }
- function pauseMedia(){warmRevision++;for(const c of mediaControllers.values())c.abort();}
+ function pauseMedia(){
+  warmRevision++;
+  // Paging cancels speculative transfers. Preserve a full file the user is saving.
+  for(const [url,c] of mediaControllers)if(downloads.get(url)!=='saving')c.abort();
+ }
  // Maintain an independent preview window even when the current cards are
  // decoding. The 1.5-screen sentinel remains the fallback for other feeds.
  function schedulePhoneWindow(){
@@ -1102,7 +1106,7 @@ const CivitaiBrowser=(()=>{
   close();collectionPopup?.remove();collectionPopup=null;
   if(!$('.civitaiBrowse'))return;
   suspended={scope:scope(),scroll:$('#workspace').scrollTop,nodes:[...$('#main').childNodes]};
-  observer?.disconnect();clearTimeout(timer);clearTimeout(warmTimer);clearTimeout(retryTimer);for(const c of mediaControllers.values())c.abort();session++;busy=false;stripBusy=false;
+  observer?.disconnect();clearTimeout(timer);clearTimeout(warmTimer);clearTimeout(retryTimer);pauseMedia();session++;busy=false;stripBusy=false;
  }
  function tile(item,small=false){Object.assign(item,overlaySocial(item));rememberAvatar(item);registerMedia([item]);
   const el=document.createElement('article');
@@ -1699,8 +1703,84 @@ const CivitaiBrowser=(()=>{
   $$('[data-follow-creator]',host).forEach(b=>b.onclick=()=>changeFollow(b,b.dataset.followCreator));
   $$('.sourceLora',host).forEach(b=>b.onclick=()=>openModelSource(b.dataset.civiLink));
  }
+ const downloadIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>';
+ const savedIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>';
+ const downloads=new Map();
+ let downloadTail=Promise.resolve();
+ function downloadButton(item){
+  if(!/^\/?model-preview\/browse\/\d+\/\d+\/full$/.test(item.fullPath||''))return '';
+  const label='Download '+(item.type==='video'?'video':'image');
+  return button(downloadIcon,'class="viewerDownload" aria-label="'+label+'" title="'+label+'"');
+ }
+ function paintDownload(host,item){
+  const b=$('.viewerDownload',host);if(!b)return;
+  const state=downloads.get(path(item.fullPath));
+  b.disabled=state==='saving';b.setAttribute('aria-busy',String(b.disabled));
+  b.classList.toggle('saved',state==='saved');
+  b.innerHTML=b.disabled?'<i class="spinner" aria-hidden="true"></i>':state==='saved'?savedIcon:downloadIcon;
+ }
+ async function mediaFormat(blob,video){
+  // Some responses are application/octet-stream. Identify the actual container
+  // so the camera roll gets the right type and a poster can never pass as video.
+  const h=String.fromCharCode(...new Uint8Array(await blob.slice(0,32).arrayBuffer()));
+  if(video){
+   if(h.slice(4,8)==='ftyp')return 'mp4';
+   if(h.startsWith('\x1a\x45\xdf\xa3'))return 'webm';
+  }else{
+   if(h.startsWith('\x89PNG\r\n\x1a\n'))return 'png';
+   if(h.startsWith('\xff\xd8\xff'))return 'jpg';
+   if(h.startsWith('RIFF')&&h.slice(8,12)==='WEBP')return 'webp';
+   if(/^GIF8[79]a/.test(h))return 'gif';
+   if(/^ftypavi[fs]/.test(h.slice(4)))return 'avif';
+  }
+  throw Error('The full '+(video?'video':'image')+' is unavailable or in an unsupported format.');
+ }
+ function encodeChunk(blob){
+  return new Promise((resolve,reject)=>{
+   const reader=new FileReader();
+   reader.onload=()=>resolve(reader.result.split(',')[1]);
+   reader.onerror=()=>reject(Error('Could not read the cached media.'));
+   reader.readAsDataURL(blob);
+  });
+ }
+ async function exportBrowse(fullPath,video){
+  const url=path(fullPath),id=url.split('/').at(-2);
+  let response=await (await caches.open('comfybridge-browse-v1')).match(url);
+  // Join a full-size fetch already in flight. Never fall back to the feed thumbnail.
+  if(!response)response=await fetch(await imageBlob(url));
+  if(!response.ok)throw Error('Could not load the full media.');
+  const blob=await response.blob(),format=await mediaFormat(blob,video);
+  const transfer=crypto.randomUUID(),size=blob.size,step=192*1024;
+  try{
+   // The native bridge acknowledges each chunk before we allocate another one.
+   for(let offset=0;offset<size;offset+=step){
+    const data=await encodeChunk(blob.slice(offset,offset+step));
+    if(await local('exportBrowse',{transfer,id,format,size,offset,data})===false)return false;
+   }
+   return true;
+  }catch(e){
+   await local('abortBrowseExport',{transfer}).catch(()=>{});
+   throw e;
+  }
+ }
+ function downloadMedia(item){
+  const key=path(item.fullPath),video=item.type==='video';
+  if(downloads.has(key))return;
+  function state(value){
+   if(value)downloads.set(key,value);else downloads.delete(key);
+   if(viewer&&path(viewer.item.fullPath)===key)paintDownload(viewer.el,viewer.item);
+  }
+  state('saving');
+  downloadTail=downloadTail.then(async()=>{
+   try{
+    if(!await exportBrowse(key,video)){state(null);toast('Save cancelled.');return;}
+    state('saved');toast(window.Desktop?'Copy saved.':'Saved to DCIM/ComfyBridge in your camera roll.');
+    setTimeout(()=>{if(downloads.get(key)==='saved')state(null);},2000);
+   }catch(e){state(null);toast('Download failed. '+e.message);}
+  });
+ }
  function socialHTML(item,collections){
-  return '<div class="socialTop"><div class="civitaiAuthor">'+button(avatarHTML(item),'class="avatarFeed" data-creator-feed aria-label="Open creator feed"')+button(esc(item.credit||'Unknown creator'),'class="creatorName '+(item.chosenBy?.kind==='creator'&&String(item.chosenBy.id)===String(item.creatorId)?'chosenSource':'')+'" data-creator-feed')+(item.creatorId?button(following(item)?'Following ✓':'Follow','class="viewerFollow '+(following(item)?'selected':'')+'" data-follow-creator="'+esc(item.creatorId)+'" aria-pressed="'+following(item)+'"'):'')+(item.chosenBy?.kind==='curation'?discoveryHTML(item):'')+'</div><div class="civitaiReactions">'+button(reactionLabel(item),'data-civi-react="Like" aria-label="Like" aria-pressed="'+(item.reactions||[]).includes('Like')+'"')+button(ribbonIcon,'class="viewerCollect '+(membershipIds(item.collections).length?'bookmarked':'')+'" aria-label="Add to collection"')+'</div></div><p class="civitaiActionError warning" role="status"></p>';
+  return '<div class="socialTop"><div class="civitaiAuthor">'+button(avatarHTML(item),'class="avatarFeed" data-creator-feed aria-label="Open creator feed"')+button(esc(item.credit||'Unknown creator'),'class="creatorName '+(item.chosenBy?.kind==='creator'&&String(item.chosenBy.id)===String(item.creatorId)?'chosenSource':'')+'" data-creator-feed')+(item.creatorId?button(following(item)?'Following ✓':'Follow','class="viewerFollow '+(following(item)?'selected':'')+'" data-follow-creator="'+esc(item.creatorId)+'" aria-pressed="'+following(item)+'"'):'')+(item.chosenBy?.kind==='curation'?discoveryHTML(item):'')+'</div><div class="civitaiReactions">'+button(reactionLabel(item),'data-civi-react="Like" aria-label="Like" aria-pressed="'+(item.reactions||[]).includes('Like')+'"')+downloadButton(item)+button(ribbonIcon,'class="viewerCollect '+(membershipIds(item.collections).length?'bookmarked':'')+'" aria-label="Add to collection"')+'</div></div><p class="civitaiActionError warning" role="status"></p>';
  }
  function membershipIds(raw){
   if(!raw)return [];
@@ -1727,6 +1807,8 @@ const CivitaiBrowser=(()=>{
   async function run(b,payload,done){b.disabled=true;error.textContent='';try{const r=await action({...payload,account:boundAccount});if(host.isConnected)done(r);}catch(e){error.textContent=e.message;if(b.type==='checkbox')b.checked=!b.checked;}finally{b.disabled=false;}}
   $('[data-civi-follow]',host)?.addEventListener('click',e=>run(e.currentTarget,{kind:'follow',creatorId:item.creatorId,selected:!following(item)},r=>{updateFollowing(item.creatorId,r.selected);e.target.textContent=r.selected?'Following ✓':'Follow';e.target.classList.toggle('selected',r.selected);}));
   $$('[data-civi-react]',host).forEach(b=>b.onclick=()=>run(b,{kind:'reaction',imageId:item.id,reaction:b.dataset.civiReact,selected:!(item.reactions||[]).includes(b.dataset.civiReact)},r=>{applyReaction(item,r.reactions);$$('[data-civi-react]',host).forEach(x=>{const selected=r.reactions.includes(x.dataset.civiReact);x.innerHTML=reactionLabel(item,x.dataset.civiReact);x.classList.toggle('selected',selected);x.setAttribute('aria-pressed',String(selected));});}));
+  const download=$('.viewerDownload',host);
+  if(download){paintDownload(host,item);download.onclick=()=>downloadMedia(item);}
   $('.viewerCollect',host).onclick=()=>showCollections(item,boundAccount,collections);
 
  }

@@ -101,6 +101,7 @@ partial class Bridge {
         AnimatePanel(compactBounds,()=>{compactPanel.Visible=true;DockPanel();RefreshState();});
     }
     void ReleaseDesktop(){
+        browseCopy.Dispose();
         var old=desktop;desktop=null;desktopReady=false;
         if(firstDesktopOpen!=null){firstDesktopOpen.TrySetResult(false);firstDesktopOpen=null;}
         if(old!=null)old.Dispose();
@@ -257,7 +258,68 @@ partial class Bridge {
         if(Convert.ToInt32(reply["code"])!=200)throw new IOException(Convert.ToString(data["error"]));
         return Convert.ToString(data["path"]);
     }
+    // Receive the viewer's cached bytes, even if the bridge has gone offline.
+    // Keep the selected destination intact until the last chunk has arrived.
+    sealed class BrowseCopy : IDisposable {
+        FileStream output;
+        string transfer,target,partialPath;
+        int length;
+        bool replace;
+        public void Dispose(){
+            if(output==null)return;
+            try{output.Dispose();}finally{
+                output=null;
+                if(partialPath!=null)try{File.Delete(partialPath);}catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+        }
+        public bool Write(Dictionary<string,object> args,Func<string,string> choose){
+            string token=Convert.ToString(args["transfer"]);
+            int offset=Convert.ToInt32(args["offset"]),size=Convert.ToInt32(args["size"]);
+            if(offset==0){
+                Dispose();
+                string id=Convert.ToString(args["id"]),ext=Convert.ToString(args["format"]);
+                if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[1-9][0-9]{0,18}\z")||
+                   !new[]{"png","jpg","gif","webp","avif","mp4","webm"}.Contains(ext)||size<=0||size>256*1024*1024)
+                    throw new IOException("Unsupported media file.");
+                target=choose("Civitai-"+id+"."+ext);
+                if(target==null)return false;
+                replace=File.Exists(target);
+                partialPath=Path.Combine(Path.GetDirectoryName(target),"."+Guid.NewGuid().ToString("N")+".part");
+                output=new FileStream(partialPath,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                transfer=token;length=size;
+            }
+            if(output==null||token!=transfer)throw new IOException("Download was interrupted.");
+            try{
+                string data=Convert.ToString(args["data"]);
+                if(data.Length>262144||offset!=output.Position||size!=length)throw new IOException("Invalid media chunk.");
+                var bytes=Convert.FromBase64String(data);
+                if(bytes.Length!=Math.Min(192*1024,size-offset))throw new IOException("Incomplete media file.");
+                output.Write(bytes,0,bytes.Length);
+                if(output.Position==size){
+                    output.Close();
+                    if(replace)File.Replace(partialPath,target,null);else File.Move(partialPath,target);
+                    output=null;partialPath=null;
+                }
+                return true;
+            }catch{Dispose();throw;}
+        }
+        public void Abort(string token){if(token==transfer)Dispose();}
+    }
+    readonly BrowseCopy browseCopy=new BrowseCopy();
+    string ChooseBrowseFile(string name){
+        string ext=Path.GetExtension(name);
+        using(var dialog=new SaveFileDialog{FileName=name,Filter="Media file|*"+ext,DefaultExt=ext.TrimStart('.'),OverwritePrompt=true}){
+            if(dialog.ShowDialog(monitor)!=DialogResult.OK)return null;
+            if(!String.Equals(Path.GetExtension(dialog.FileName),ext,StringComparison.OrdinalIgnoreCase))throw new IOException("Keep the "+ext+" file extension.");
+            return dialog.FileName;
+        }
+    }
     async Task<object> DesktopMedia(string op,Dictionary<string,object> args){
+        if(op=="abortBrowseExport"){browseCopy.Abort(Convert.ToString(args["transfer"]));return true;}
+        if(op=="exportBrowse"){
+            if(Convert.ToInt32(args["offset"])==0)await Task.Yield();
+            return browseCopy.Write(args,ChooseBrowseFile);
+        }
         if(op=="list")return new object[0];
         if(op=="sync"){
             var rows=((IEnumerable)args["items"]).Cast<Dictionary<string,object>>().Where(x=>Convert.ToString(x["source"])=="available").ToArray();

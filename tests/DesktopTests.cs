@@ -38,10 +38,39 @@ partial class Bridge {
         Console.WriteLine("Bottom-right Studio grip resized both axes with the top left fixed.");
         return grip;
     }
+    static void ExerciseBrowseCopy(){
+        var target=Path.Combine(Data,"saved-browse.jpg");
+        byte[] bytes=new byte[192*1024+13];new Random(31).NextBytes(bytes);
+        var args=new System.Collections.Generic.Dictionary<string,object>{
+            {"id","42"},{"format","jpg"},{"size",bytes.Length},{"offset",0},{"transfer","fixture"},
+            {"data",Convert.ToBase64String(bytes,0,192*1024)}
+        };
+        File.WriteAllText(target,"keep this file");
+        using(var copy=new BrowseCopy()){
+            if(copy.Write(args,name=>null))throw new Exception("Cancelled save reported success");
+            Func<string,string> pick=name=>{
+                if(name!="Civitai-42.jpg")throw new Exception("Wrong Browse filename");
+                return target;
+            };
+            copy.Write(args,pick);copy.Abort("fixture");
+            if(File.ReadAllText(target)!="keep this file")throw new Exception("Aborted copy overwrote destination");
+            copy.Write(args,pick);
+            args["offset"]=1;
+            try{copy.Write(args,pick);throw new Exception("Reordered bytes accepted");}catch(IOException){}
+            if(File.ReadAllText(target)!="keep this file")throw new Exception("Bad copy overwrote destination");
+            args["offset"]=0;copy.Write(args,pick);
+            args["offset"]=192*1024;args["data"]=Convert.ToBase64String(bytes,192*1024,13);
+            copy.Write(args,pick);
+            if(!bytes.SequenceEqual(File.ReadAllBytes(target)))throw new Exception("Saved Browse bytes differ");
+        }
+        File.Delete(target);
+        Console.WriteLine("Browse save verified cancellation, interruption, ordering and byte-for-byte replacement.");
+    }
     internal static void ExerciseDesktop(string[] args){
         Application.EnableVisualStyles();
         Environment.SetEnvironmentVariable("LOCALAPPDATA",Path.Combine(Home,"fixture"));
         Data=Path.Combine(Home,"fixture","ComfyBridge");Directory.CreateDirectory(Data);
+        ExerciseBrowseCopy();
         token="isolated-desktop-test";python=args[0];loopbackPort=tlsPort=0;
         File.WriteAllText(Path.Combine(Data,"server-off"),"off");
         var app=new Bridge();app.EnsureMonitor();

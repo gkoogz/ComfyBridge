@@ -1,6 +1,6 @@
 # ComfyBridge
 
-**[Open the beta 169 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.169)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.169/ComfyBridge-0.1.0-beta.169.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.169/ComfyBridge-Setup-0.1.0-beta.169.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
+**[Open the beta 170 release page](https://github.com/gkoogz/ComfyBridge/releases/tag/v0.1.0-beta.170)** · [Download the Android APK](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.170/ComfyBridge-0.1.0-beta.170.apk) · [Download Windows Setup](https://github.com/gkoogz/ComfyBridge/releases/download/v0.1.0-beta.170/ComfyBridge-Setup-0.1.0-beta.170.exe) · [All releases](https://github.com/gkoogz/ComfyBridge/releases)
 
 <img src="artwork/comfybridge.png" width="128" alt="ComfyBridge white cube and play icon on black">
 
@@ -9,6 +9,8 @@ An Android remote for an existing Windows ComfyUI installation. The phone edits 
 **Local project:** this PC's canonical checkout is `E:\ComfyBridge`. Source, builds, installed app data, local LLMs and archived work are consolidated there. See [the local folder map](docs/local-layout.md) for private-data exclusions, compatibility links and external ComfyUI dependencies. Run `Start-ComfyBridge.ps1` to open the installed PC panel.
 
 **Working on the project:** agents and contributors should start with [AGENTS.md](AGENTS.md) for the code map, build/test commands, live queue preservation and delivery instructions.
+
+**Beta 170** adds a download arrow beside the bookmark in the Browse media viewer. Save the full image or video to the Android camera roll or choose a file location in Windows Studio.
 
 **Beta 169** stages For You on Android. The phone builds a local reserve of up to 200 posts, downloads the next 25 previews and prepares ten for display. Extra posts from a creator can be shown later once other artists have appeared.
 

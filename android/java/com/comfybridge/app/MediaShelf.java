@@ -134,15 +134,41 @@ final class MediaShelf {
   return exportStream(ctx,new FileInputStream(f),video,name);
  }
  Uri exportStream(Context ctx,InputStream source,boolean video,String name)throws Exception{
-  try(InputStream original=source){
-  ContentValues cv=new ContentValues();
-  cv.put(MediaStore.MediaColumns.DISPLAY_NAME,name);cv.put(MediaStore.MediaColumns.MIME_TYPE,video?"video/mp4":"image/png");
-  if(Build.VERSION.SDK_INT>=29){cv.put(MediaStore.MediaColumns.RELATIVE_PATH,"DCIM/ComfyBridge");cv.put(MediaStore.MediaColumns.IS_PENDING,1);}
-  else{File folder=new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),"ComfyBridge");folder.mkdirs();File dst=new File(folder,name);if(dst.exists())dst=new File(folder,System.currentTimeMillis()+"-"+name);cv.put(MediaStore.MediaColumns.DATA,dst.getPath());}
-  ContentResolver resolver=ctx.getContentResolver();Uri out=resolver.insert(video?MediaStore.Video.Media.EXTERNAL_CONTENT_URI:MediaStore.Images.Media.EXTERNAL_CONTENT_URI,cv);if(out==null)throw new IOException("Cannot create a camera roll entry.");
-  try{try(InputStream in=original;OutputStream os=resolver.openOutputStream(out)){byte[] buf=new byte[131072];for(int k;(k=in.read(buf))!=-1;)os.write(buf,0,k);}
-   if(Build.VERSION.SDK_INT>=29){cv.clear();cv.put(MediaStore.MediaColumns.IS_PENDING,0);if(resolver.update(out,cv,null,null)!=1)throw new IOException("Camera roll did not confirm the save.");}
-  }catch(Exception e){resolver.delete(out,null,null);throw e;}return out;
+  try(InputStream original=source;CameraCopy copy=new CameraCopy(ctx,name,video?"video/mp4":"image/png")){
+   byte[] buf=new byte[131072];
+   for(int k;(k=original.read(buf))!=-1;)copy.stream.write(buf,0,k);
+   return copy.publish();
+  }
+ }
+ // A partially written download never becomes a completed camera roll entry.
+ static final class CameraCopy implements Closeable {
+  final ContentResolver resolver;
+  final Uri out;
+  OutputStream stream;
+  boolean published;
+  CameraCopy(Context ctx,String name,String mime)throws IOException{
+   ContentValues cv=new ContentValues();
+   cv.put(MediaStore.MediaColumns.DISPLAY_NAME,name);cv.put(MediaStore.MediaColumns.MIME_TYPE,mime);
+   if(Build.VERSION.SDK_INT>=29){cv.put(MediaStore.MediaColumns.RELATIVE_PATH,"DCIM/ComfyBridge");cv.put(MediaStore.MediaColumns.IS_PENDING,1);}
+   else{File folder=new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),"ComfyBridge");folder.mkdirs();File dst=new File(folder,name);if(dst.exists())dst=new File(folder,System.currentTimeMillis()+"-"+name);cv.put(MediaStore.MediaColumns.DATA,dst.getPath());}
+   resolver=ctx.getContentResolver();
+   out=resolver.insert(mime.startsWith("video/")?MediaStore.Video.Media.EXTERNAL_CONTENT_URI:MediaStore.Images.Media.EXTERNAL_CONTENT_URI,cv);
+   if(out==null)throw new IOException("Cannot create a camera roll entry.");
+   try{
+    stream=resolver.openOutputStream(out);
+    if(stream==null)throw new IOException("Cannot open the camera roll entry.");
+   }catch(IOException|RuntimeException e){resolver.delete(out,null,null);throw e;}
+  }
+  Uri publish()throws IOException{
+   stream.close();stream=null;
+   if(Build.VERSION.SDK_INT>=29){
+    ContentValues cv=new ContentValues();cv.put(MediaStore.MediaColumns.IS_PENDING,0);
+    if(resolver.update(out,cv,null,null)!=1)throw new IOException("Camera roll did not confirm the save.");
+   }
+   published=true;return out;
+  }
+  public void close()throws IOException{
+   try{if(stream!=null)stream.close();}finally{if(!published)resolver.delete(out,null,null);}
   }
  }
 }

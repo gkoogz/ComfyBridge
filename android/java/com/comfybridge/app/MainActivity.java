@@ -194,6 +194,38 @@ public class MainActivity extends Activity {
   return c;
  }
  String exportOperation="export";
+ // Serialized on mediaIO. Only a fixed filename and supported media format
+ // cross the boundary, never a user-supplied output path or remote URL.
+ private MediaShelf.CameraCopy browseCopy;
+ private String browseTransfer;
+ private int browseWritten,browseSize;
+ private void endBrowseCopy(){
+  MediaShelf.CameraCopy copy=browseCopy;
+  browseCopy=null;browseTransfer=null;
+  if(copy!=null)try{copy.close();}catch(Exception ignored){}
+ }
+ private void writeBrowseChunk(JSONObject d)throws Exception{
+  String transfer=d.getString("transfer");
+  int offset=d.getInt("offset"),size=d.getInt("size");
+  if(offset==0){
+   endBrowseCopy();
+   String id=d.getString("id"),ext=d.getString("format");
+   if(!id.matches("[1-9][0-9]{0,18}")||!ext.matches("jpg|png|webp|gif|avif|mp4|webm")||size<=0||size>256*1024*1024)
+    throw new IOException("Unsupported media file.");
+   String mime=ext.equals("jpg")?"image/jpeg":(ext.matches("mp4|webm")?"video/":"image/")+ext;
+   browseCopy=new MediaShelf.CameraCopy(this,"Civitai-"+id+"."+ext,mime);
+   browseTransfer=transfer;browseWritten=0;browseSize=size;
+  }
+  if(browseCopy==null||!transfer.equals(browseTransfer))throw new IOException("Download was interrupted.");
+  try{
+   String data=d.getString("data");
+   if(data.length()>262144||offset!=browseWritten||size!=browseSize)throw new IOException("Invalid media chunk.");
+   byte[] bytes=Base64.getDecoder().decode(data);
+   if(bytes.length!=Math.min(192*1024,size-offset))throw new IOException("Incomplete media file.");
+   browseCopy.stream.write(bytes);browseWritten+=bytes.length;
+   if(browseWritten==size){browseCopy.publish();endBrowseCopy();}
+  }catch(Exception e){endBrowseCopy();throw e;}
+ }
  private final StandaloneBrowse standaloneBrowse=new StandaloneBrowse(this);
  private final java.util.concurrent.ExecutorService browseIO=java.util.concurrent.Executors.newSingleThreadExecutor();
  private final java.util.concurrent.atomic.AtomicBoolean browseKeySync=new java.util.concurrent.atomic.AtomicBoolean();
@@ -379,12 +411,18 @@ public class MainActivity extends Activity {
    runOnUiThread(()->web.evaluateJavascript(js,null));
   });}
   @JavascriptInterface public void localMedia(int request,String op,String args){
-   if((op.equals("export")||op.equals("exportSource"))&&android.os.Build.VERSION.SDK_INT<29&&checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+   if((op.equals("export")||op.equals("exportSource")||op.equals("exportBrowse"))&&android.os.Build.VERSION.SDK_INT<29&&checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
     runOnUiThread(()->{exportRequest=request;exportArgs=args;exportOperation=op;requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE},104);});return;
    }
    final long ticket=prefetchEpoch.get();
    (op.equals("prefetch")?prefetchIO:mediaIO).execute(()->{try{
-    MediaShelf m=shelf();JSONObject d=new JSONObject(args);String id=d.optString("id");Object result=new JSONObject();
+    JSONObject d=new JSONObject(args);
+    if(op.equals("exportBrowse")){writeBrowseChunk(d);callback(request,true,"true");return;}
+    if(op.equals("abortBrowseExport")){
+     if(d.getString("transfer").equals(browseTransfer))endBrowseCopy();
+     callback(request,true,"true");return;
+    }
+    MediaShelf m=shelf();String id=d.optString("id");Object result=new JSONObject();
     switch(op){
      case "list": result=m.snapshot();break;
      case "sync":m.reconcile(d);result=m.snapshot();break;
@@ -436,5 +474,5 @@ public class MainActivity extends Activity {
   }
  }
  @Override public void onBackPressed(){web.evaluateJavascript("bridgeBack()",null);}
- @Override protected void onDestroy(){foreground=false;stopPrefetch();stopListingPreviews();prefetchIO.shutdownNow();heartbeat.shutdownNow();io.shutdownNow();mediaIO.shutdownNow();browseIO.shutdownNow();super.onDestroy();}
+ @Override protected void onDestroy(){foreground=false;stopPrefetch();stopListingPreviews();prefetchIO.shutdownNow();heartbeat.shutdownNow();io.shutdownNow();mediaIO.execute(this::endBrowseCopy);mediaIO.shutdown();browseIO.shutdownNow();super.onDestroy();}
 }
