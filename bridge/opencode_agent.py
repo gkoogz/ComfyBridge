@@ -110,6 +110,7 @@ class Service:
         self.live_inputs = {}
         self.turn_starts = {}
         self.schedules = None
+        self.run_targets = set()
         self.schedule_until = 0
 
     def endpoint(self):
@@ -260,18 +261,26 @@ class Service:
         return dict(models=list(self.models.values()), agents=self.agents, gated=GATE in self.plugins,
                     meter='@gkoogz/improved-meter' in self.plugins, queue='opencode-inkling-queue' in self.plugins)
 
+    def remember_schedules(self, items):
+        self.schedules = [a['sessionID'] for a in items if a.get('sessionID')]
+        self.run_targets = set()
+        for a in items:
+            agent = ((a.get('action') or {}).get('to') or {}).get('subagent')
+            if isinstance(agent, str) and agent and a.get('sessionID') and a.get('name'):
+                self.run_targets.add((a['sessionID'], agent, a['name']))
+
     async def schedules_for_list(self):
         if time.monotonic() >= self.schedule_until:
             self.schedule_until = time.monotonic()+30
             try:
                 items = await self.call('experimental/automation')
-                self.schedules = [a['sessionID'] for a in items if a.get('sessionID')]
+                self.remember_schedules(items)
             except (*WAIT, ValueError):
                 pass
         return self.schedules or []
 
     async def sessions(self, body):
-        query = dict(limit=50, parentID='null', archived='true' if body.get('archived') else 'false')
+        query = dict(limit=50, archived='true' if body.get('archived') else 'false')
         if body.get('search'):
             query['search'] = str(body['search'])[:180]
         if body.get('cursor'):
@@ -289,9 +298,21 @@ class Service:
             listing, catalog, scheduled = await asyncio.gather(self.call(route, page=True),
                                                                self.catalogue(), self.schedules_for_list())
             extra = dict(active=list(active), scheduled=scheduled, defaultModel=self.default, **catalog)
-        rows = page_rows(listing)
-        return dict(sessions=[session_info(s) for s in rows], home=str(Path.home()),
-                    cursor=(listing.get('cursor') or {}).get('next') if len(rows)==50 else None, **extra)
+        # Include scheduled child runs without listing ordinary tool sessions.
+        # Keep the native cursor even when most of a page was filtered out.
+        for page_index in range(4):
+            rows = page_rows(listing)
+            sessions = []
+            for row in rows:
+                if not row.get('parentID'):
+                    sessions.append(session_info(row))
+                elif (row['parentID'], row.get('agent'), row.get('title')) in self.run_targets:
+                    sessions.append(dict(session_info(row), scheduledRun=True))
+            cursor = (listing.get('cursor') or {}).get('next') if len(rows) == 50 else None
+            if sessions or not cursor or body.get('brief') or page_index == 3:
+                break
+            listing = await self.call('session?'+urlencode(dict(cursor=cursor, limit=50)), page=True)
+        return dict(sessions=sessions, home=str(Path.home()), cursor=cursor, **extra)
 
     async def view(self, sid, body):
         path = 'session/'+sid
@@ -381,7 +402,7 @@ class Service:
         automation = 'experimental/automation'
         if action == 'automations':
             items = await self.call(automation)
-            self.schedules = [a['sessionID'] for a in items if a.get('sessionID')]
+            self.remember_schedules(items)
             return dict(items=[dict(**pick(a, 'id', 'sessionID', 'name', 'status', 'nextDueAt', 'trigger', 'runCount'),
                                     prompt=a['action'].get('prompt', '')) for a in items])
         if action in ('pause', 'resume'):

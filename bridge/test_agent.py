@@ -156,6 +156,39 @@ class TestQueue(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reset['reset'])
         self.assertEqual(reset['messages'],transcript)
 
+    async def test_automation_runs_in_sessions_excludes_other_children(self):
+        target = dict(sessionID=self.sid, name='Daily report', action=dict(to=dict(subagent='runner')))
+        child = dict(id='ses_child', parentID=self.sid, agent='runner', title='Daily report')
+        items = [child, dict(child, id='ses_scout', agent='scout'),
+                 dict(child, id='ses_other', title='Helper'), dict(child, id='ses_unrelated', parentID='ses_else'),
+                 dict(id=self.sid)]
+        self.service.catalogue = AsyncMock(return_value={})
+        async def route(path, **kwargs):
+            if path == 'experimental/automation':
+                return [target]
+            self.assertNotIn('parentID=', path)
+            self.assertIn('archived=false', path)
+            return dict(data=items)
+        self.service.call = AsyncMock(side_effect=route)
+        for brief in (False, True):
+            page = await self.service.sessions(dict(brief=brief))
+            self.assertEqual([s['id'] for s in page['sessions']], ['ses_child', self.sid])
+            self.assertTrue(page['sessions'][0]['scheduledRun'])
+            self.assertNotIn('scheduledRun', page['sessions'][1])
+
+    async def test_session_cursor_skips_hidden_children(self):
+        hidden = [dict(parentID=self.sid, agent='helper')] * 50
+        self.service.catalogue = AsyncMock(return_value={})
+        self.service.schedules_for_list = AsyncMock(return_value=[])
+        self.service.call = AsyncMock(side_effect=[
+            dict(data=hidden, cursor=dict(next='abc')),
+            dict(data=[dict(id=self.sid)]+hidden[:49], cursor=dict(next='def'))])
+        result = await self.service.sessions(dict(archived=True, search='Daily'))
+        self.assertEqual(result['sessions'][0]['id'], self.sid)
+        self.assertEqual(result['cursor'], 'def')
+        self.assertIn('archived=true', self.service.call.await_args_list[0].args[0])
+        self.assertIn('cursor=abc', self.service.call.await_args_list[1].args[0])
+
     async def test_first_list_retries_null_page_without_catalogue(self):
         self.service.call = AsyncMock(side_effect=[{'data':None},{'data':[{'id':self.sid}]}])
         result = await self.service.action('sessions',{'brief':True})

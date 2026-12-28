@@ -127,7 +127,7 @@ const Agent=(()=>{
   const html=list.map(s=>{
    const job=pending.find(j=>j.session===s.id),busy=active.has(s.id)||job;
    return `<div class="sessionRow"><button data-agent-session="${esc(s.id)}" class="${s.id===sid?'chosen':''}" aria-current="${s.id===sid}">
-     <span><strong>${esc(metaText(s))}</strong></span>${config.scheduled?.includes(s.id)?'<i class="scheduleClock" title="Scheduled" aria-label="Scheduled"></i>':''}
+     <span><strong>${esc(metaText(s))}</strong></span>${s.scheduledRun?'<i class="scheduleClock" title="Automation run" aria-label="Automation run"></i>':config.scheduled?.includes(s.id)?'<i class="scheduleClock" title="Scheduled" aria-label="Scheduled"></i>':''}
      <small>${busy?job?.status==='pending'?'Queued':'<i class="spinner"></i>':when(s.time.updated)}</small></button><button class="boxSession" data-box="${esc(s.id)}" aria-label="${archived?'Restore':'Archive'} session" ${busy?'disabled':''}><svg viewBox="0 0 24 24"><path d="M3 4h18v4H3zM5 8v12h14V8M9 12h6"/>${archived?'<path d="m9 17 3-3 3 3"/>':''}</svg></button></div>`;
   }).join('')+(!list.length?`<p>${listedQuery===queryKey()?'No matching sessions':loadingMarkup(loadingLabel())}</p>`:'')+
    (cursor?'<button id="agentMore">More sessions</button>':'');

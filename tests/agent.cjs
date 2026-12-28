@@ -9,7 +9,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4500);
    await p.route('https://bridge.test/**',r=>r.fulfill({path:path.join(__dirname,'../android/assets',new URL(r.request().url()).pathname.slice(1)||'index.html')}));
    await p.addInitScript(d=>{
-    const config={paired:false,device:'pc',version:'0.1.0-beta.170'};
+    const config={paired:false,device:'pc',version:'0.1.0-beta.171'};
     if(!d){window.Native={configuration:()=>JSON.stringify(config),notificationRoute:()=>''};return;}
     window.Desktop=true;window.desktopConfiguration=config;
     const callbacks=[];window.chrome??={};window.chrome.webview={addEventListener:(n,cb)=>callbacks.push(cb),postMessage:m=>{
@@ -22,7 +22,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
     heartbeat=poll=syncSettings=syncNotes=()=>{};connected=true;
     window.turns=[];window.cancelled=[];
     const current={id:'ses_first',title:'Review the layout',agent:'build',model:{id:'tuned',providerID:'inkling'},directory:'D:\\Design',time:{updated:Date.now()}};
-    window.fixture={scheduled:['ses_first'],sessions:[current,{...current,id:'ses_other',title:'Plan a release'}],active:[],agents:[{id:'build'}],models:[{id:'tuned',providerID:'inkling',name:'Inkling 2 Mini',limit:196608}],home:'D:\\Design',gated:true,queue:true,jobs:[],queueCount:1};
+    window.fixture={scheduled:['ses_first'],sessions:[current,{...current,id:'ses_other',title:'Plan a release',scheduledRun:true,parentID:'ses_first'}],active:[],agents:[{id:'build'}],models:[{id:'tuned',providerID:'inkling',name:'Inkling 2 Mini',limit:196608}],home:'D:\\Design',gated:true,queue:true,jobs:[],queueCount:1};
     api=async(route,b)=>{
      if(route==='agent/sessions')return fixture;
      if(route==='agent/automations')return {items:[{id:'timer',name:'Daily checks',status:'active',trigger:{type:'every',every:'1 day'}}]};
@@ -51,6 +51,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    await p.waitForSelector('[data-agent-session=ses_first]');
    assert(await p.locator('#drawer').evaluate(d=>!d.classList.contains('open')));
    assert(await p.locator('[data-agent-session=ses_first] .scheduleClock').isVisible());
+   assert(await p.locator('[data-agent-session=ses_other] [aria-label="Automation run"]').isVisible());
    await p.click('[data-agent-session=ses_first]');await p.waitForSelector('.agentTool');
    if(desktop){
     await p.evaluate(()=>{

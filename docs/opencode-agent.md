@@ -50,6 +50,10 @@ The renderer is asked to release idle model memory before Agent starts. [Consecu
 
 The gate calls the local worker or asks the tray to wake it. Repeated connection refusals from both allow standalone native OpenCode use with ComfyBridge closed. A timeout by itself never grants admission. On startup the worker checks active native sessions and resumes saved work. Keep the PC online for new mobile submissions.
 
+## Scheduled runs
+
+OpenCode can run a scheduled prompt in a new child session every time. The Agent sidebar lists these runs with a clock when the parent session, subagent and session title match the automation. Other helper sessions remain hidden. The first lightweight page uses cached automation information and the full refresh reconciles it. Renaming the run or deleting the automation can remove this match. The queue still coordinates the session family as one GPU owner.
+
 ## Client scope
 
 The shared interface covers text, session history, tool steps, permissions, basic forms, model and agent selection, and automation controls. OpenCode Desktop remains available for advanced forms, file attachments, editor integration and plugin management. ComfyBridge shows attachment names and bounds large tool previews. It does not copy the native database or expose a general OpenCode proxy. Only approved fields are forwarded, and changed messages are sent incrementally while a conversation is open.
