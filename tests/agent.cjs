@@ -9,7 +9,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
    const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(4500);
    await p.route('https://bridge.test/**',r=>r.fulfill({path:path.join(__dirname,'../android/assets',new URL(r.request().url()).pathname.slice(1)||'index.html')}));
    await p.addInitScript(d=>{
-    const config={paired:false,device:'pc',version:'0.1.0-beta.171'};
+    const config={paired:false,device:'pc',version:'0.1.0-beta.172'};
     if(!d){window.Native={configuration:()=>JSON.stringify(config),notificationRoute:()=>''};return;}
     window.Desktop=true;window.desktopConfiguration=config;
     const callbacks=[];window.chrome??={};window.chrome.webview={addEventListener:(n,cb)=>callbacks.push(cb),postMessage:m=>{
@@ -22,11 +22,12 @@ const assert=require('node:assert/strict'),path=require('node:path');
     heartbeat=poll=syncSettings=syncNotes=()=>{};connected=true;
     window.turns=[];window.cancelled=[];
     const current={id:'ses_first',title:'Review the layout',agent:'build',model:{id:'tuned',providerID:'inkling'},directory:'D:\\Design',time:{updated:Date.now()}};
-    window.fixture={scheduled:['ses_first'],sessions:[current,{...current,id:'ses_other',title:'Plan a release',scheduledRun:true,parentID:'ses_first'}],active:[],agents:[{id:'build'}],models:[{id:'tuned',providerID:'inkling',name:'Inkling 2 Mini',limit:196608}],home:'D:\\Design',gated:true,queue:true,jobs:[],queueCount:1};
+    window.fixture={scheduled:['ses_first'],sessions:[current,{...current,id:'ses_other',title:'Plan a release',scheduledRun:true,parentID:'ses_first'}],active:[],agents:[{id:'build',name:'Build'},{id:'plan',name:'Plan'}],defaultModel:{id:'tuned',providerID:'inkling'},models:[{id:'local',providerID:'inkling',name:'Local alternate',limit:96000},{id:'tuned',providerID:'inkling',name:'Inkling 2 Mini',limit:196608}],home:'D:\\Design',gated:true,queue:true,jobs:[],queueCount:1};
     api=async(route,b)=>{
      if(route==='agent/sessions')return fixture;
      if(route==='agent/automations')return {items:[{id:'timer',name:'Daily checks',status:'active',trigger:{type:'every',every:'1 day'}}]};
-     if(route==='agent/new'){const s={...current,id:'ses_new',title:'New session'};fixture.sessions.unshift(s);return s;}
+     if(route==='agent/model'){window.changedModel=b;if(!window.retriedModel){window.retriedModel=true;throw Error('Model unavailable');}return {};}
+     if(route==='agent/new'){window.creationCount=(window.creationCount||0)+1;window.creation=b;const s={...current,directory:b.directory,agent:b.agent,id:'ses_new',title:'New session'};fixture.sessions.unshift(s);return s;}
      if(route==='agent/send'){turns.push(b);fixture.jobs.push({...b,mine:true,status:'pending',stage:'Queued on PC'});return {id:b.id};}
      if(route==='stop'){cancelled.push(b.batch);fixture.jobs=[];return {};}
      if(route==='agent/view')return {session:fixture.sessions.find(s=>s.id===b.session),stats:{used:100000,limit:196608,rate:31.2},
@@ -146,10 +147,38 @@ const assert=require('node:assert/strict'),path=require('node:path');
     await p.click('#hamburger');
    }
    await p.click('#agentTimers');await p.waitForSelector('[data-auto]');assert(!await p.locator('#modal').isVisible());await p.click('#backToChat');if(!desktop)await p.click('#hamburger');
-   await p.click('#agentNew');await p.click('#newAgentForm button');
+   await p.click('#agentNew');
+   assert(!await p.locator('#modal').isVisible());
+   assert.equal(await p.locator('#agentMode').innerText(),'Build');
+   assert.equal(await p.locator('#agentModel').innerText(),'Inkling 2 Mini');
+   assert(await p.locator('#agentFolder').isVisible());
+   assert(await p.evaluate(()=>document.activeElement.id==='agentText'&&!window.creation));
+   assert(await p.evaluate(()=>Math.abs($('#agentFolder').getBoundingClientRect().left-$('#agentModel').getBoundingClientRect().right)<10&&$('#agentSubmit').getBoundingClientRect().right<=innerWidth));
+   await p.click('#agentMode');await p.locator('#agentFloat button').filter({hasText:'Plan'}).click();
+   await p.click('#agentModel');await p.locator('#agentFloat button').filter({hasText:'Local alternate'}).click();
+   await p.click('#agentFolder');await p.fill('#agentFolderPath','D:\\Projects\\[Demo]');await p.click('#agentFolderForm button');
+   await editor.fill('Message in progress');
+   await p.evaluate(()=>Agent.connection(true));await p.waitForTimeout(120);
+   assert.equal(await editor.inputValue(),'Message in progress');
+   if(!desktop)await p.click('#hamburger');
+   await p.click('[data-agent-session=ses_first]');await p.waitForSelector('.agentTool');
+   if(!desktop)await p.click('#hamburger');
+   await p.click('#agentNew');
+   assert.equal(await p.locator('#agentMode').innerText(),'Plan');
+   assert.equal(await p.locator('#agentModel').innerText(),'Local alternate');
+   assert.equal(await p.locator('#agentFolder').getAttribute('title'),'D:\\Projects\\[Demo]');
+   assert.equal(await editor.inputValue(),'Message in progress');
+   assert(await p.evaluate(()=>!window.creation&&!turns.length));
    await p.waitForFunction(()=>document.querySelector('#agentTitle').textContent==='New session');
-   await editor.fill('Make a neutral test\n'.repeat(35));await p.click('#agentSubmit');await p.waitForSelector('[data-drop]');
+   await editor.fill('Make a neutral test\n'.repeat(35));await p.click('#agentSubmit');
+   await p.waitForFunction(()=>window.retriedModel&&!document.querySelector('#agentSubmit').disabled);
+   assert(await p.evaluate(()=>!turns.length&&creationCount===1));
+   assert((await editor.inputValue()).includes('neutral test'));
+   await p.click('#agentSubmit');await p.waitForSelector('[data-drop]');
+   assert(await p.evaluate(()=>creationCount===1));
    assert.equal(await editor.inputValue(),'');
+   assert(await p.evaluate(()=>creation.directory==='D:\\Projects\\[Demo]'&&creation.agent==='plan'&&changedModel.id==='local'&&changedModel.session===turns[0].session));
+   assert(!await p.locator('#agentFolder').isVisible());
    assert.equal((await measure()).height,initial.height);
    assert.equal(await p.evaluate(()=>turns.length),1);await p.click('[data-drop]');
    assert(await p.evaluate(()=>cancelled[0]===turns[0].id));

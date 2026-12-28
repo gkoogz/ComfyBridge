@@ -90,6 +90,19 @@ body[data-page=agent] #main{width:100%;padding:0;margin:0 auto;max-width:920px;f
 .agentThread #agentMode,.agentThread #agentModel{min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;padding-inline:7px;color:var(--muted)}
 .agentThread #agentMode{color:var(--mint);max-width:36%}
 .agentThread #agentModel{margin-right:auto}
+.agentThread #agentModel:has(+ #agentFolder:not([hidden])){margin-right:0}
+.agentThread #agentFolder:not([hidden]){margin-right:auto;display:flex;align-items:center;gap:5px;min-width:38px;max-width:30%;padding-inline:8px;color:var(--muted)}
+#agentFolder svg{width:19px;height:19px;color:var(--mint);flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linejoin:round}
+#agentFolder span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#agentFloat #agentFolderForm{position:sticky;top:-6px;padding:7px 4px 8px;background:#11191d}
+#agentFolderForm label{display:block;color:var(--muted);padding:0 4px 7px}
+#agentFolderForm div{display:flex;gap:6px}
+#agentFloat #agentFolderPath{font-size:16px;flex:1;min-width:0}
+#agentFloat #agentFolderForm button{background:#1d392d;color:var(--mint);width:auto}
+@media(max-width:520px){
+ .agentThread #agentFolder:not([hidden]){width:38px;justify-content:center}
+ #agentFolder span{display:none}
+}
 .agentThread #agentSubmit,.agentThread #agentStop{flex:none;width:40px;height:40px;min-height:40px;border-radius:13px;font-size:23px;line-height:1;padding:0;font-weight:600}
 .agentThread #agentStop{font-size:16px;color:var(--red);background:#421e23}
 #agentPending,#agentQuestions{max-height:24vh;overflow:auto;overflow-wrap:anywhere}

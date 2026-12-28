@@ -50,6 +50,10 @@ The renderer is asked to release idle model memory before Agent starts. [Consecu
 
 The gate calls the local worker or asks the tray to wake it. Repeated connection refusals from both allow standalone native OpenCode use with ComfyBridge closed. A timeout by itself never grants admission. On startup the worker checks active native sessions and resumes saved work. Keep the PC online for new mobile submissions.
 
+## New conversations
+
+New session opens a draft immediately. Choose the agent, model and PC working folder beside the composer. ComfyBridge remembers choices separately for each linked PC in local client storage. Opening a draft does not create a record in OpenCode. The first message creates the session and applies the selected model before dispatch through the normal queue. A scheduled helper never becomes the selected agent for a manual chat.
+
 ## Scheduled runs
 
 OpenCode can run a scheduled prompt in a new child session every time. The Agent sidebar lists these runs with a clock when the parent session, subagent and session title match the automation. Other helper sessions remain hidden. The first lightweight page uses cached automation information and the full refresh reconciles it. Renaming the run or deleting the automation can remove this match. The queue still coordinates the session family as one GPU owner.

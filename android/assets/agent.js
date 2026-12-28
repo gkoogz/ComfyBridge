@@ -37,7 +37,7 @@ const Agent=(()=>{
   }catch{localPreview=null;}
  }
 
- let listedQuery=null, briefFirst=true;
+ let listedQuery=null, briefFirst=true, composing=null;
  const queryKey=()=>JSON.stringify([scope,archived,search]);
  const loadingLabel=()=>window.Desktop?'Loading local sessions\u2026':'Loading sessions\u2026';
  const loadingMarkup=label=>'<span role="status"><i class="spinner" aria-hidden="true"></i> '+label+'</span>';
@@ -74,7 +74,7 @@ const Agent=(()=>{
  }
  function leave(){
   resetPlayback();
-  clearInterval(clock);closeFloats();generation++;viewSeq++;listSeq++;clearTimeout(timer);working=false;
+  clearInterval(clock);closeFloats();generation++;viewSeq++;listSeq++;clearTimeout(timer);
   sidebar(false);$('#agentMeters').hidden=true;$('#workspace').inert=false;
   $('#hamburger').setAttribute('aria-controls','drawer');
   $('#hamburger').setAttribute('aria-label','Open menu');
@@ -120,7 +120,12 @@ const Agent=(()=>{
   $('#agentStop').hidden=!showStop;$('#agentSubmit').hidden=showStop;
   $('#agentSubmit').disabled=working||!connected||!$('#agentText').value.trim();
   $('#agentSubmit').setAttribute('aria-label',last?.busy?'Steer or queue message':'Send message');
-  $('#agentTimers').disabled=$('#agentNew').disabled=!connected;
+  $('#agentTimers').disabled=!connected;
+  $('#agentNew').disabled=!connected||working;
+  if(composing){
+   $('#agentSubmit').disabled ||= !config.agents?.length||!config.models?.length;
+   $('#agentFolder').disabled=working||!!composing.created;
+  }
  }
  function drawList(){
   const el=$('#agentList'),active=new Set(config.active||[]),pending=config.jobs||[];
@@ -144,7 +149,7 @@ const Agent=(()=>{
    const data=await rpc('sessions',{archived,search,cursor:more?cursor:null,brief:briefFirst&&!more});
    if(token!==listSeq||!hasPage())return;
    config={...config,...data};listedQuery=queryKey();briefFirst=false;
-   const hint=$('#agentStream .agentEmpty small');if(hint&&!sid){hint.textContent='Choose a session or start a new one.';$('#agentStart').hidden=false;}
+   const hint=$('#agentStream .agentEmpty small');if(hint&&!sid&&!composing){hint.textContent='Choose a session or start a new one.';$('#agentStart').hidden=false;}
    list=more?[...list,...data.sessions]:data.sessions;
    if(window.Desktop&&!archived&&!search){
     try{localStorage.setItem(cacheKey()+':list',JSON.stringify(list.slice(0,50)));}catch{}
@@ -152,11 +157,12 @@ const Agent=(()=>{
    cursor=data.cursor||null;
    problem();drawList();meters();buttons();
    if(data.gated===false)$('#agentLink').textContent='OpenCode connected · restart OpenCode to activate the shared queue.';
-   if(!$('#automationPage')&&!sid&&!search&&!archived&&list.length)select(list[0].id,false);
+   if(!$('#automationPage')&&!composing&&!sid&&!search&&!archived&&list.length)select(list[0].id,false);
    if(data.brief){listFlight=null;refreshList();}
   }catch(e){if(token===listSeq){nextList=Date.now()+1000;readProblem(e);}}finally{if(listFlight?.token===token)listFlight=null;}
  }
  function select(id,close=true){
+  composing=null;$('#agentEdit').hidden=false;$('#agentFolder').hidden=true;
   returnChat();closeFloats();
   if(close&&!wide())sidebar(false);
   if(id!==sid||!last){
@@ -191,10 +197,21 @@ const Agent=(()=>{
   $('#agentStop').hidden=!j||(!j.mine&&!window.Desktop);
   $('#agentStop').dataset.job=j&&(j.mine||window.Desktop)?j.id:'';
   updateMeter(stats,j,summary);
-  const m=last?.session?.model;
-  $('#agentModel').textContent=config.models?.find(x=>x.id===m?.id&&x.providerID===m.providerID)?.name||m?.id||'Default model';
-  $('#agentMode').textContent=last?.session?.agent||'Agent';
-  $('#agentModel').disabled=$('#agentMode').disabled=!sid||!!running();
+  const current=selection(),m=current.model;
+  const model=config.models?.find(x=>sameModel(x,m));
+  const scheduled=current.agent==='inkling-runner';
+  $('#agentModel').textContent=model?.name||m?.id||'Model';
+  $('#agentMode').textContent=scheduled?'Scheduled run':agentName(current.agent);
+  $('#agentMode').disabled=scheduled||!!composing?.created||(!sid&&!composing)||!!running()||working||!config.agents?.length;
+  $('#agentModel').disabled=(!sid&&!composing)||!!running()||working||!config.models?.length;
+  $('#agentFolder').hidden=!composing;
+  if(composing){
+   const path=current.directory||'';
+   $('#agentFolder span').textContent=path.split(/[\\/]/).filter(Boolean).pop()||'Folder';
+   $('#agentFolder').title=path;
+   $('#agentFolder').setAttribute('aria-label','Working folder on PC '+path);
+   $('#agentStatus').textContent=working?'Starting session…':path;
+  }
   buttons();
  }
  const markdown=window.markdownit({html:false,linkify:false,breaks:true});
@@ -534,41 +551,93 @@ const Agent=(()=>{
   }
   buttons();
  }
+ const sameModel=(a,b)=>!!a&&!!b&&a.id===b.id&&a.providerID===b.providerID;
+ const agentName=id=>id==='inkling-coordinator'?'Inkling':config.agents?.find(a=>a.id===id)?.name||id||'Agent';
+ const prefKey=()=> 'agentChoices:'+scope;
+ function preferences(){
+  try{return JSON.parse(localStorage.getItem(prefKey())||'{}')||{};}catch{return {};}
+ }
+ function remember(fields){
+  try{localStorage.setItem(prefKey(),JSON.stringify({...preferences(),...fields}));}catch{}
+ }
+ function selection(){
+  if(!composing)return {...last?.session,model:last?.session?.model?.id?last.session.model:config.defaultModel};
+  const {agent,model,directory}=composing;
+  const primary=config.agents?.find(a=>a.id===agent)||config.agents?.[0];
+  const available=config.models?.find(m=>sameModel(m,model))||config.models?.find(m=>sameModel(m,config.defaultModel))||config.models?.[0];
+  return {agent:primary?.id,model:available&&{providerID:available.providerID,id:available.id},directory:directory||config.home};
+ }
+ function showDraft(){
+  $('#agentTitle').textContent='New session';$('#agentEdit').hidden=true;
+  delete $('#agentStream').dataset.loaded;
+  $('#agentStream').innerHTML='<div class="agentEmpty"><strong>What would you like to do?</strong></div>';
+  $('#agentOlder').hidden=true;$('#agentPending').replaceChildren();$('#agentQuestions').replaceChildren();delete $('#agentQuestions').dataset.key;
+ }
+ function newSession(){
+  if(working)return;
+  returnChat();closeFloats();if(!wide())sidebar(false);
+  if(!composing){
+   const current=last?.session&&!last.session.parentID?last.session:list.find(s=>!s.parentID),saved=preferences();
+   composing={id:crypto.randomUUID(),agent:saved.agent||current?.agent,
+    model:saved.model||current?.model,directory:saved.directory||current?.directory||config.home};
+  }
+  resetPlayback();viewSeq++;sid='';last=null;older=null;revision='';known={};
+  archived=false;search='';$('#agentFind').value='';$('#agentArchive').setAttribute('aria-pressed','false');
+  listSeq++;nextList=0;showDraft();drawList();
+  const input=$('#agentText');input.value=drafts.get('')||'';resize();meters();input.focus();wake();
+ }
+ function chooseFolder(){
+  const draft=composing;if(!draft||working)return;
+  const current=selection().directory||'';
+  const choices=[...new Set([current,config.home,...list.filter(s=>!s.parentID).map(s=>s.directory)].filter(Boolean))].slice(0,12);
+  const box=popup($('#agentFolder'),`<form id="agentFolderForm"><label for="agentFolderPath">Working folder on PC</label><div><input id="agentFolderPath" required autocomplete="off" spellcheck="false" value="${esc(current)}"><button type="submit">Use</button></div></form>`+
+   choices.map((path,i)=>`<button data-folder="${i}" aria-pressed="${path===current}">${esc(path)}</button>`).join(''));
+  function pick(path){
+   if(!path.trim()||draft!==composing)return;
+   draft.directory=path.trim();remember({directory:draft.directory});box.remove();meters();$('#agentText').focus();
+  }
+  $('form',box).onsubmit=e=>{e.preventDefault();pick($('input',box).value);};
+  for(const b of $$('[data-folder]',box))b.onclick=()=>pick(choices[b.dataset.folder]);
+ }
  async function send(delivery='queue'){
   if(working||!connected)return;
-  const input=$('#agentText'),text=input.value,id=sid,pc=scope;
+  const text=$('#agentText').value,pc=scope;
   if(!text.trim())return;
-  if(!id){newSession();return;}
-  let receipt=receipts.get(id);
-  if(receipt?.text!==text||receipt.delivery!==delivery){receipt={text,delivery,id:crypto.randomUUID(),session:id};receipts.set(id,receipt);}
-  working=true;buttons();$('#agentStatus').textContent='Sending to PC…';
+  if(!sid&&!composing){newSession();if(!config.agents?.length||!config.models?.length)return;}
+  const draft=composing,choice=selection();
+  closeFloats();
+  let id=sid;
+  working=true;meters();$('#agentStatus').textContent='Sending to PC…';
   try{
+   if(draft){
+    // Materialize only on first send. Keep both IDs stable across retries.
+    if(!choice.agent||!choice.model)throw Error('Waiting for OpenCode choices.');
+    const s=draft.created||await rpc('new',{id:draft.id,directory:choice.directory,agent:choice.agent});
+    draft.created=s;
+    if(scope!==pc)return;
+    if(draft.modelPending||!sameModel(s.model?.id?s.model:config.defaultModel,choice.model)){
+     draft.modelPending=true;
+     await rpc('model',{session:s.id,...choice.model});
+    }
+    if(scope!==pc)return;
+    id=s.id;remember(choice);
+    const remaining=drafts.get('')??text;
+    drafts.set(id,remaining);drafts.delete('');
+    list=[s,...list.filter(x=>x.id!==id)];
+    if(composing===draft){
+     composing=null;
+     if(hasPage())select(id,false);else sid=id;
+    }
+   }
+   let receipt=receipts.get(id);
+   if(receipt?.text!==text||receipt.delivery!==delivery){receipt={text,delivery,id:crypto.randomUUID(),session:id};receipts.set(id,receipt);}
    await rpc('send',receipt);
    if(scope!==pc)return;
    receipts.delete(id);if(drafts.get(id)===text)drafts.delete(id);
-   if(hasPage()&&sid===id&&input.value===text){input.value='';resize();$('#agentStatus').textContent=delivery==='steer'?'Steering current turn':'Queued on PC';}
+   if(hasPage()&&sid===id&&$('#agentText').value===text){$('#agentText').value='';resize();$('#agentStatus').textContent=delivery==='steer'?'Steering current turn':'Queued on PC';}
    nextList=0;wake();poll();
   }catch(e){toast(e.message+' Your draft is kept.');}
-  finally{working=false;buttons();}
- }
- function newSession(){
-  returnChat();
-  const choices=[...new Set([last?.session?.directory,config.home,...list.map(s=>s.directory)].filter(Boolean))];
-  openModal('New session',`<form class="agentForm" id="newAgentForm"><label>Working folder on PC<input id="agentFolder" list="agentFolders" required value="${esc(choices[0])}"></label>
-   <datalist id="agentFolders">${choices.map(x=>`<option value="${esc(x)}"></option>`).join('')}</datalist>
-   <label>Agent<select id="newAgentMode"><option value="">OpenCode default</option>${(config.agents||[]).map(a=>`<option value="${esc(a.id)}">${esc(a.name||a.id)}</option>`).join('')}</select></label>
-   <button class="green">Start session</button><p role="alert"></p></form>`);
-  const form=$('#newAgentForm'),id=crypto.randomUUID();
-  form.onsubmit=async e=>{
-   e.preventDefault();$('button',form).disabled=true;
-   try{
-    const s=await rpc('new',{id,directory:$('#agentFolder').value,agent:$('#newAgentMode').value});
-    if(!form.isConnected||!hasPage())return;
-    closeModal();archived=false;search='';$('#agentFind').value='';$('#agentArchive').setAttribute('aria-pressed','false');
-    if(!sid&&$('#agentText').value)drafts.set(s.id,$('#agentText').value);
-    list=[s,...list];select(s.id);refreshList();$('#agentText').focus();
-   }catch(err){$('p',form).textContent=err.message;$('button',form).disabled=false;}
-  };
+  finally{if(pc===scope){working=false;if(hasPage())meters();}}
  }
 
  async function timers(){
@@ -627,7 +696,13 @@ const Agent=(()=>{
   return box;
  }
  document.addEventListener('pointerdown',e=>{if(!e.target.closest('#agentFloat,#agentMeters,#agentSubmit'))closeFloats();},true);
- window.addEventListener('resize',closeFloats);
+ window.addEventListener('resize',()=>{
+  if($('#agentFolderForm')&&composing){
+   const r=$('#agentFolder').getBoundingClientRect();
+   $('#agentFloat').style.bottom=(innerHeight-r.top+6)+'px';
+   $('#agentFloat').style.maxHeight=Math.min(380,Math.max(110,r.top-16))+'px';
+  }else closeFloats();
+ });
  function submitChoice(){
   if(!last?.busy)return send();
   if($('#agentFloat'))return closeFloats();
@@ -635,15 +710,17 @@ const Agent=(()=>{
   for(const b of $$('button',box))b.onclick=()=>{closeFloats();send(b.value);};
  }
  function choose(kind){
-  const models=kind==='model',current=last?.session||{},target=models?current.model:current.agent;
+  const models=kind==='model',current=selection(),target=models?current.model:current.agent;
   const rank=x=>models?(x.id===target?.id&&x.providerID===target.providerID?0:x.providerID===config.defaultModel?.providerID&&x.id===config.defaultModel?.id?1:x.providerID===target?.providerID||x.providerID==='inkling'?2:3):(x.id===target?0:x.id.includes('inkling')?1:2);
   const items=[...(models?config.models:config.agents)||[]].sort((a,b)=>rank(a)-rank(b)||String(a.providerID||'').localeCompare(b.providerID||'')||a.id.localeCompare(b.id));
-  const box=popup($(models?'#agentModel':'#agentMode'),(items.length>6?'<input type="search" aria-label="Filter choices" placeholder="Filter models">':'')+items.map((x,i)=>`<button data-choice="${i}" aria-pressed="${rank(x)===0}">${rank(x)===0?'✓ ':''}${esc(x.name||x.id)}${models?`<small>${esc(x.providerID)} · ${short(x.limit)} context</small>`:''}</button>`).join(''));
+  const box=popup($(models?'#agentModel':'#agentMode'),(items.length>6?'<input type="search" aria-label="Filter choices" placeholder="Filter models">':'')+items.map((x,i)=>`<button data-choice="${i}" aria-pressed="${rank(x)===0}">${rank(x)===0?'✓ ':''}${esc(models?x.name||x.id:agentName(x.id))}${models?`<small>${esc(x.providerID)} · ${short(x.limit)} context</small>`:''}</button>`).join(''));
   const buttons=$$('button',box);
   if($('input',box))$('input',box).oninput=e=>buttons.forEach(b=>b.hidden=!b.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
   for(const b of buttons)b.onclick=async()=>{
    const item=items[b.dataset.choice];
-   if(await act(kind,models?{providerID:item.providerID,id:item.id}:{agent:item.id}))box.remove();
+   const fields=models?{model:{providerID:item.providerID,id:item.id}}:{agent:item.id};
+   if(composing){Object.assign(composing,fields);remember(fields);meters();box.remove();return;}
+   if(await act(kind,models?fields.model:fields)){remember(fields);box.remove();}
   };
  }
  function setupMeter(){
@@ -683,7 +760,7 @@ const Agent=(()=>{
   resetPlayback();
   const pc=hostID();
   listedQuery=null;briefFirst=true;
-  if(pc!==scope){localPreview=null;scope=pc;sid='';list=[];config={};last=null;drafts.clear();receipts.clear();archived=false;search='';cursor=null;}
+  if(pc!==scope){working=false;composing=null;localPreview=null;scope=pc;sid='';list=[];config={};last=null;drafts.clear();receipts.clear();archived=false;search='';cursor=null;}
   $('#agentMeters').hidden=false;
   $('#hamburger').setAttribute('aria-controls','agentDrawer');$('#hamburger').setAttribute('aria-label','Sessions');
   $('#main').innerHTML=`<div class="agentThread">
@@ -694,7 +771,8 @@ const Agent=(()=>{
     <div id="agentQuestions"></div><div id="agentPending"></div>
     <div class="agentCompose"><div id="agentStatus"></div>
      <div class="agentInput"><textarea rows="2" id="agentText" placeholder="Ask OpenCode…" aria-label="Message OpenCode"></textarea>
-     <div class="agentControls"><button id="agentMode">Agent</button><button id="agentModel">Default model</button>
+     <div class="agentControls"><button id="agentMode">Agent</button><button id="agentModel">Model</button>
+      <button id="agentFolder" hidden aria-label="Working folder on PC"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span></span></button>
       <button id="agentStop" aria-label="Stop Agent" hidden>■</button><button class="green" id="agentSubmit" aria-label="Send message"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button></div></div>
     </div></div>`;
   $('#agentStream').onclick=e=>{const t=e.target.closest('.agentTool summary');if(t)t.parentNode.dataset.manual='1';};
@@ -724,13 +802,14 @@ const Agent=(()=>{
   };
   $('#agentArchive').onclick=e=>{archived=!archived;e.currentTarget.setAttribute('aria-pressed',archived);refreshList();};
   $('#agentTimers').onclick=timers;$('#agentEdit').onclick=options;$('#agentTitle').onclick=()=>sidebar(true);
+  $('#agentFolder').onclick=chooseFolder;
   $('#agentModel').onclick=()=>choose('model');$('#agentMode').onclick=()=>choose('agent');
   $('#agentOlder').onclick=async e=>{
    const id=sid,b=e.currentTarget;b.disabled=true;
    try{const data=await rpc('view',{session:id,cursor:older});if(hasPage()&&id===sid)paintMessages(data,true);}
    catch(err){toast(err.message);}finally{b.disabled=false;}
   };
-  restoreLocalView();
+  if(composing)showDraft();else restoreLocalView();
   const entry=$('#agentText');entry.value=drafts.get(sid)||'';
   entry.oninput=()=>{closeFloats();drafts.set(sid,entry.value);resize();};
   entry.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!e.shiftKey&&(window.Desktop||e.ctrlKey||e.metaKey)){e.preventDefault();submitChoice();}};
