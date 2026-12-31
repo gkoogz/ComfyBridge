@@ -54,6 +54,23 @@ def remember(data, pid):
 
 
 def retire(home, data, root):
+    # Take the write lock before inspecting sockets. An image waiting on disk
+    # cannot reach ComfyUI until the worker commits its submitting state.
+    with closing(sqlite3.connect((data/'library.sqlite').as_uri()+'?mode=rw',uri=True,timeout=1)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute("SELECT 1 FROM jobs WHERE status IN ('running','submitting','cancelling') LIMIT 1").fetchone():
+            return False
+        if db.execute("SELECT 1 FROM jobs WHERE status='pending' LIMIT 1").fetchone():
+            # Older workers may already be preparing video inputs or granting
+            # a native Agent. Only transfer an image-only backlog or a saved pause.
+            held = (db.execute("SELECT 1 FROM sqlite_master WHERE name='queue_control'").fetchone()
+                    and db.execute("SELECT 1 FROM queue_control WHERE paused=1").fetchone())
+            if not held and db.execute("SELECT 1 FROM jobs WHERE status='pending' AND kind!='image' LIMIT 1").fetchone():
+                return False
+        return _retire_idle(home, data, root)
+
+
+def _retire_idle(home, data, root):
     sockets = psutil.net_connections('tcp')
     listeners = [c for c in sockets if c.status=='LISTEN' and c.laddr==('127.0.0.1',PORT)]
     if len(listeners)!=1:return False
@@ -69,17 +86,13 @@ def retire(home, data, root):
         with closing(sqlite3.connect(catalogue.as_uri()+'?mode=ro',uri=True,timeout=1)) as models:
             exists=models.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_downloads'").fetchone()
             if exists and models.execute("SELECT 1 FROM model_downloads WHERE status IN ('queued','downloading','verifying') LIMIT 1").fetchone():return False
-    with closing(sqlite3.connect((data/'library.sqlite').as_uri()+'?mode=rw',uri=True,timeout=1)) as db, db:
-        db.execute('BEGIN IMMEDIATE')
-        if db.execute("SELECT 1 FROM jobs WHERE status IN ('running','submitting','pending','cancelling') LIMIT 1").fetchone():
-            return False
-        children = [p for p in proc.children() if launcher(p,root)]
-        if len(children)>1:return False
-        if children and adopt(data,root) is None:
-            remember(data, children[0].pid)
-        # psutil verifies PID identity. Terminate this bridge worker only, never its tree.
-        proc.terminate()
-        proc.wait(timeout=4)
+    children = [p for p in proc.children() if launcher(p,root)]
+    if len(children)>1:return False
+    if children and adopt(data,root) is None:
+        remember(data, children[0].pid)
+    # psutil verifies PID identity. Terminate this bridge worker only, never its tree.
+    proc.terminate()
+    proc.wait(timeout=4)
     return True
 
 

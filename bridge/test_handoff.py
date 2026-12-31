@@ -11,6 +11,26 @@ import handoff as h
 
 
 class HandoffTests(unittest.TestCase):
+    def test_handoff_only_at_durable_image_boundary_or_paused(self):
+        with TemporaryDirectory() as folder, patch.object(h,'_retire_idle',return_value=True) as retire:
+            home=Path(folder)
+            with closing(sqlite3.connect(home/'library.sqlite')) as db:
+                db.executescript("""CREATE TABLE jobs(status,kind);
+                    INSERT INTO jobs VALUES('running','image'),('pending','image');
+                    CREATE TABLE queue_control(paused INTEGER);
+                    INSERT INTO queue_control VALUES(0);""")
+                for state in ['running','submitting','cancelling']:
+                    db.execute('UPDATE jobs SET status=? WHERE rowid=1',(state,));db.commit()
+                    self.assertFalse(h.retire(home,home,home))
+                retire.assert_not_called()
+                db.execute("UPDATE jobs SET status='complete' WHERE rowid=1");db.commit()
+                self.assertTrue(h.retire(home,home,home))
+                db.execute("UPDATE jobs SET kind='agent' WHERE rowid=2");db.commit()
+                self.assertFalse(h.retire(home,home,home))
+                db.execute('UPDATE queue_control SET paused=1');db.commit()
+                self.assertTrue(h.retire(home,home,home))
+                self.assertEqual(db.execute('SELECT status FROM jobs WHERE rowid=2').fetchone()[0],'pending')
+
     def test_swap_only_our_idle_listener_and_preserve_its_gpu(self):
         with TemporaryDirectory() as folder:
             home=Path(folder)

@@ -19,6 +19,10 @@ partial class Bridge {
     readonly string remoteFile=Path.Combine(Data,"remote-address.txt"), offFile=Path.Combine(Data,"server-off");
     Label badge,phone,codeLabel,codeHint,jobText; Button newCode; StatusButton power,civitaiStatus; ToolTip civitaiTip;
     string powerError;
+    Button pauseQueue;
+    bool queuePaused, changingPause;
+    int pauseRevision;
+    static readonly Color Amber=Color.FromArgb(255,218,118);
     ComboBox addressBox,chatModels; Label chatHint; string chatModelError; ActivityMeter bar; bool reading,readingChat,paintingChat;
     sealed class ChatChoice{public string Id,Name;public override string ToString(){return Name;}}
     static async Task<Dictionary<string,object>> ChatControl(string action,string body){
@@ -336,7 +340,13 @@ partial class Bridge {
             chatModels=new PanelChoice{FlatStyle=FlatStyle.Flat,BackColor=Ink,ForeColor=Color.Gainsboro,DropDownStyle=ComboBoxStyle.DropDownList,Font=new Font("Segoe UI",10),Dock=DockStyle.Fill,AccessibleName="Local chat model"};Add(chat,chatModels,30);
             chatModels.SelectedIndexChanged+=async(s,e)=>{if(paintingChat||chatModels.SelectedItem==null)return;chatModels.Enabled=false;try{await ChatControl("select",new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{id=((ChatChoice)chatModels.SelectedItem).Id}));chatModelError=null;}catch(Exception error){chatModelError=error.Message;chatHint.Text=error.Message;}RefreshChatModels();};
             chatHint=L("Checking local models…",9,Muted);Add(chat,chatHint,23);
-            var generation=Group(grid,95);Add(generation,L("Generation",9,Muted,true),21);jobText=L("No active generation",10,Muted);Add(generation,jobText,39);
+            var generation=Group(grid,95);Add(generation,L("PC Queue",9,Muted,true),21);
+            jobText=L("No active generation",10,Muted);
+            pauseQueue=B("Pause",async(s,e)=>await ChangePause());
+            pauseQueue.AutoSize=false;pauseQueue.Size=new Size(106,31);pauseQueue.Anchor=AnchorStyles.Right;
+            pauseQueue.AccessibleName="Pause PC queue";pauseQueue.ForeColor=Amber;pauseQueue.Enabled=false;
+            pauseQueue.FlatAppearance.BorderColor=Color.FromArgb(128,103,49);
+            Add(generation,Fields(jobText,pauseQueue),39);
             bar=new ActivityMeter();Add(generation,bar,8);
         }
     }
@@ -419,9 +429,32 @@ partial class Bridge {
         }finally{countLock.Release();}
         return serializer.Serialize(response);
     }
+    async Task ChangePause(){
+        if(changingPause||!online)return;
+        changingPause=true;pauseQueue.Enabled=false;
+        try{
+            var body=DesktopJson().Serialize(new{paused=!queuePaused,revision=pauseRevision});
+            var reply=(Dictionary<string,object>)await DesktopApi("queue-pause","POST",body);
+            PaintPause(reply["queueControl"] as Dictionary<string,object>);
+        }catch(Exception ex){jobText.Text=ex.Message;}
+        finally{changingPause=false;RefreshJobs();}
+    }
+    void PaintPause(Dictionary<string,object> control){
+        if(control==null){pauseQueue.Enabled=false;return;}
+        int revision=Convert.ToInt32(control["revision"]);
+        if(revision<pauseRevision)return;
+        pauseRevision=revision;queuePaused=Convert.ToBoolean(control["paused"]);
+        pauseQueue.Text=queuePaused?"Resume "+control["waiting"]:"Pause";
+        pauseQueue.AccessibleName=queuePaused?"Resume PC queue":"Pause PC queue";
+        pauseQueue.BackColor=queuePaused?Amber:Color.FromArgb(43,37,21);
+        pauseQueue.ForeColor=queuePaused?Ink:Amber;
+        jobText.ForeColor=queuePaused?Amber:Muted;
+        pauseQueue.Enabled=online&&!changingPause;
+    }
     async void RefreshJobs(){
         var target=monitor;if(reading||target==null||target.IsDisposed||!target.Visible)return;reading=true;
         string caption;int progress=0;
+        Dictionary<string,object> control=null;
         try{
             string json=await QueueResponse(await MonitorJson().ConfigureAwait(false),false).ConfigureAwait(false);
             var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
@@ -436,10 +469,19 @@ partial class Bridge {
                 }
             }
             caption=JobSummary(status,out progress);
+            if(status.ContainsKey("queueControl")){
+                control=status["queueControl"] as Dictionary<string,object>;
+                if(Convert.ToBoolean(control["paused"])){
+                    string steer=Convert.ToString(control["steering"]);
+                    if(active=="")caption="Queue paused";
+                    else if(steer!="")caption=steer=="sent"?"Queue paused · Halt request sent":steer=="failed"?"Queue paused · Agent unreachable":"Queue paused · Requesting Agent halt";
+                    else caption="Pausing after this render · "+progress+"%";
+                }
+            }
         }
         catch(WebException ex){caption=ex.Status==WebExceptionStatus.ConnectFailure?"No active generation":"Generation status unavailable";}
         catch(Exception){caption="Generation status unavailable";}
-        try{target.BeginInvoke((Action)(()=>{reading=false;if(!target.IsDisposed && target.Visible){jobText.Text=caption;bar.Value=progress;}}));}
+        try{target.BeginInvoke((Action)(()=>{reading=false;if(!target.IsDisposed && target.Visible){PaintPause(control);jobText.Text=caption;bar.Value=progress;}}));}
         catch(InvalidOperationException){reading=false;}
     }
 }

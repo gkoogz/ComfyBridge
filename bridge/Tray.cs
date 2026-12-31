@@ -21,8 +21,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("Comfy Bridge")]
 [assembly: System.Reflection.AssemblyDescription("Phone to ComfyUI bridge")]
 [assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.1.0.172")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-beta.172")]
+[assembly: System.Reflection.AssemblyFileVersion("0.1.0.173")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-beta.173")]
 
 partial class Bridge : ApplicationContext {
     static readonly string Home = AppDomain.CurrentDomain.BaseDirectory;
@@ -175,7 +175,11 @@ partial class Bridge : ApplicationContext {
                 var monitor=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(await MonitorJson());
                 object build;object list;
                 if(monitor.TryGetValue("build",out build)&&Convert.ToString(build)==Application.ProductVersion&&Convert.ToInt32(monitor["protocol"])>=15)return;
-                if(!monitor.TryGetValue("jobs",out list)||((System.Collections.ICollection)list).Count!=0||Volatile.Read(ref relays)>0)return;
+                if(!monitor.TryGetValue("jobs",out list)||Volatile.Read(ref relays)>0)return;
+                // Only an unsubmitted backlog can cross an upgrade boundary.
+                // handoff.py verifies the durable state under SQLite's writer lock.
+                foreach(Dictionary<string,object> job in (System.Collections.IEnumerable)list)
+                    if(Convert.ToString(job["status"])!="pending")return;
                 var info=new ProcessStartInfo(python,"\""+Path.Combine(Home,"handoff.py")+"\""){WorkingDirectory=Home,UseShellExecute=false,CreateNoWindow=true};
                 using(var handoff=Process.Start(info)){
                     await Task.Run((Action)handoff.WaitForExit);

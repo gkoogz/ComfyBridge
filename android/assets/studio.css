@@ -11,6 +11,23 @@
 #queueList .foldToggle{font-size:14px;flex:1 0 auto;white-space:nowrap}
 #queueList.hasJob .foldHead>small,#queueList:not(.hasJob) #bridgeCommands{display:none}
 #bridgeCommands{display:flex;gap:4px;margin-left:auto}
+.historyCard .queuePause{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;min-width:82px;padding:5px 10px;border-radius:9px;font-size:12px;font-weight:650;line-height:1;white-space:nowrap;color:#ffda76;background:#2b2515;border:1px solid #806731;transition:background .14s,transform .14s}
+.historyCard .queuePause::before,.queueWait{content:"";display:inline-block;width:4px;height:11px;border-inline:3px solid currentColor;box-sizing:content-box}
+.historyCard .queuePause:active{transform:scale(.96)}
+.historyCard .queuePause[aria-pressed=true]{background:#ffda76;border-color:#ffda76;color:#241c08}
+.historyCard .queuePause[aria-pressed=true]::before{border:6px solid transparent;border-left:9px solid currentColor;border-right:0;width:0;height:0}
+.historyCard .queuePause[hidden]{display:none}
+.historyCard.queueHeld{border-color:#82682e}
+.queueWait{color:#ffda76;flex:none;margin:0 4px}
+#queueList.hasJob .queuePause:not([hidden])+#bridgeCommands{flex:1 0 100%}
+#queueList.hasJob .queuePause:not([hidden])+#bridgeCommands button{flex:1}
+#queueList.hasJob .queuePause:not([hidden])+#bridgeCommands button[data-action=stop]{flex:1.35}
+#bridgeActivity.queueHeld .progress,#progressRow.queueHeld .progress{background:#342a12}
+#bridgeActivity.queueHeld .progress i,#progressRow.queueHeld .progress i{background:#805f1c}
+#bridgeActivity.queueHeld .progress span,#progressRow.queueHeld .progress span,#bridgeActivity.queueHeld #activeTimer,#jobMessage.queueHeld{color:#ffda76}
+#generatorQueue .foldHead:has(.queuePause:not([hidden])) .foldHint{display:none}
+.desktop .historyCard .queuePause{min-height:29px;border-radius:7px}
+
 @media(max-width:355px){
  #queueList .foldToggle{font-size:13px;gap:4px}
  #queueList #bridgeCommands button{padding-inline:4px}

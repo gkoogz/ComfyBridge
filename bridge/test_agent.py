@@ -9,7 +9,7 @@ import uuid
 
 from opencode_agent import AgentQueue, Service, public_message, usage, NATIVE
 from queue_eta import QueueEta
-from queue_progress import prepare, positions
+from queue_progress import prepare, positions, set_paused, control, dispatchable
 import studio
 import link_opencode
 
@@ -56,6 +56,47 @@ class TestQueue(unittest.IsolatedAsyncioTestCase):
         if route.startswith('session/'):
             return {'id':route.split('/')[1], 'outcome':'succeeded'}
         raise AssertionError(route)
+
+    async def test_pause_agent_steers_once_and_never_replays(self):
+        first=await self.queue.submit(self.body,'phone')
+        self.active[self.sid]={}
+        run=asyncio.create_task(self.queue.run(self.queue.live()[0],AsyncMock(return_value=True)))
+        self.addCleanup(run.cancel)
+        for _ in range(100):
+            if self.queue.status(first['id'])=='running': break
+            await asyncio.sleep(.01)
+        second=await self.queue.submit(dict(self.body,id=str(uuid.uuid4()),text='Next task'),'phone')
+        self.fail_once=True
+        pause=set_paused(self.db,True,0,first['id'])
+        self.assertEqual(pause['waiting'],1)
+        self.assertEqual(set_paused(self.db,True,0),pause)
+        for _ in range(100):
+            if control(self.db)['steering']=='sent':break
+            await asyncio.sleep(.03)
+        self.assertEqual(control(self.db)['steering'],'sent')
+        self.assertEqual(len(self.deliveries),2)
+        steer=list(self.deliveries.values())[-1]
+        self.assertEqual(steer['delivery'],'steer')
+        self.assertEqual(steer['text'],'Halt your task, nondestructively if you need a few moments. User might resume soon.')
+        self.assertEqual(self.queue.grant,first['id'])
+        self.active.clear()
+        await asyncio.wait_for(run,4)
+        self.assertIsNone(dispatchable(self.db))
+        self.assertEqual(self.queue.status(first['id']),'complete')
+        self.assertEqual(json.loads(self.queue.live()[0]['settings'])['text'],'Next task')
+        set_paused(self.db,False,1)
+        self.assertEqual(dispatchable(self.db)['id'],second['id'])
+
+    async def test_pause_while_releasing_renderer_keeps_agent_pending(self):
+        await self.queue.submit(self.body,'phone')
+        async def release():
+            set_paused(self.db,True,0)
+            return True
+        await self.queue.run(self.queue.live()[0],release)
+        self.assertEqual(self.queue.live()[0]['status'],'pending')
+        self.assertIsNone(self.queue.grant)
+        self.assertFalse(self.deliveries)
+        self.assertIsNone(control(self.db)['steering'])
 
     async def test_one_receipt_across_devices_and_recovery(self):
         job = await self.queue.submit(self.body, 'phone')

@@ -34,7 +34,7 @@ import aiohttp
 from aiohttp import web
 from PIL import Image, ImageOps
 
-from queue_progress import LIVE_JOBS, positions, prepare
+from queue_progress import LIVE_JOBS, positions, prepare, paused, control, set_paused, dispatchable
 from studio import prepare as prepare_studio, mark_skipping
 from workflows import Workflows, EROS_BETA7, H3_AUDIO_VAE, H3_REF2VA, H3_REFERENCE_STEPS, REMACRI
 from progress import Progress
@@ -523,7 +523,7 @@ def verify_checkpoint_output(path, settings):
 async def run_jobs():
     global ACTIVE, PREVIEW, TRACKER, AGENTS, RENDER_DONE
     consecutive_agent = False
-    if AGENTS is None:
+    if AGENTS is None or AGENTS.db is not DB:
         AGENTS = agent.AgentQueue(DB, agent.Service(SESSION), DATA)
     while True:
         if not AGENTS.recovered:
@@ -532,8 +532,8 @@ async def run_jobs():
             except (ValueError, OSError, aiohttp.ClientError, asyncio.TimeoutError):
                 # A missing optional client must never disable image generation.
                 AGENTS.recovered = True
-        jobs = rows(f"SELECT * FROM jobs WHERE {LIVE_JOBS} ORDER BY rowid LIMIT 1")
-        if not jobs:
+        head = dispatchable(DB)
+        if head is None:
             consecutive_agent = False
             ACTIVE = None
             try:
@@ -543,7 +543,7 @@ async def run_jobs():
                 logging.exception('Idle GPU handoff will retry')
             await asyncio.sleep(1)
             continue
-        j = AGENTS.choose(jobs[0])
+        j = AGENTS.choose(dict(head))
         if j['kind']=='agent':
             ACTIVE, TRACKER = j['id'], None
             publish_preview(None, None)
@@ -621,7 +621,8 @@ async def run_jobs():
                     if ext['id'].startswith('recipe-'):
                         await asyncio.to_thread(recipes.checked_source,src)
                     await asyncio.to_thread(extension.prepare_guide,ROOT,src,ext,j['id'])
-                if DB.execute('SELECT status FROM jobs WHERE id=?',(j['id'],)).fetchone()[0]!='pending':
+                # Recheck after every async preparation step, right at admission.
+                if paused(DB) or DB.execute('SELECT status FROM jobs WHERE id=?',(j['id'],)).fetchone()[0]!='pending':
                     continue
                 update(j['id'], status='submitting')
                 # Old queued recipes are wrapped only before their first submission.
@@ -655,9 +656,9 @@ async def run_jobs():
                     stopping = stopping or DB.execute("SELECT status IN ('cancelling','cancelled') FROM jobs WHERE id=?", (j['id'],)).fetchone()[0]
                     entry = history[j['id']]
                     status = entry.get('status', {})
-                    paused = any(event=='execution_error' and data.get('exception_type','').endswith('ComfyBridgeCheckpointPaused')
+                    checkpoint_paused = any(event=='execution_error' and data.get('exception_type','').endswith('ComfyBridgeCheckpointPaused')
                                  for event,data in status.get('messages',[]))
-                    if not stopping and paused and gpu.checkpoint(DATA,j['id']):
+                    if not stopping and checkpoint_paused and gpu.checkpoint(DATA,j['id']):
                         try:
                             await resume_checkpoint(j, graph)
                         except (OSError, aiohttp.ClientError, asyncio.TimeoutError):
@@ -1010,6 +1011,8 @@ async def api(request):
             return web.FileResponse(file,headers={'Cache-Control':'private, max-age=86400'})
         except (ValueError,FileNotFoundError):raise web.HTTPNotFound()
     if path.startswith('resume-checkpoint/') and request.method=='POST':
+        if paused(DB):
+            raise ValueError('Resume the PC queue before restarting a saved video.')
         id=str(uuid.UUID(path.split('/',1)[1]))
         job=rows('SELECT * FROM jobs WHERE id=?',(id,))
         if not job or device=='legacy':
@@ -1030,12 +1033,22 @@ async def api(request):
             await comfy('/history',dict(delete=[id]))
         except aiohttp.ClientConnectorError:
             pass
+        if paused(DB):
+            raise ValueError('Resume the PC queue before restarting a saved video.')
         # Re-enter reconciliation rather than submitting blindly; it checks for
         # an existing live job/output first. The original seed and job ID stay fixed.
         with DB:
             DB.execute("UPDATE jobs SET status='running',error='',current_node='Resuming saved checkpoint' WHERE id=?",(id,))
             DB.execute('UPDATE job_times SET ended=NULL WHERE job=?',(id,))
         return web.json_response(dict(ok=True))
+    if path == 'queue-pause' and request.method == 'POST':
+        if device == 'legacy':
+            raise web.HTTPForbidden()
+        command = await request.json()
+        if not isinstance(command, dict):
+            raise ValueError('Expected a queue command.')
+        state = set_paused(DB, command.get('paused'), command.get('revision'), ACTIVE)
+        return web.json_response(dict(queueControl=state))
     if path in ('monitor','status') or path.startswith('batch/'):
         fields="id,batch,owner,kind,status,progress,current_node,error,ordinal,total,created,json_extract(settings,'$.width') AS width,json_extract(settings,'$.height') AS height"
         if path=='monitor':jobs=rows(f"SELECT {fields} FROM jobs WHERE {LIVE_JOBS} ORDER BY rowid")
@@ -1045,19 +1058,29 @@ async def api(request):
         else:jobs=rows(f'SELECT {fields} FROM jobs WHERE batch=? AND owner=? ORDER BY ordinal',(str(uuid.UUID(path[6:])),device))
         counts = positions(DB) if jobs else {}
         estimates,total_eta=ETA.snapshot(DB,ACTIVE,TRACKER)
-        if HANDOFF_STAGE:
+        state = control(DB)
+        if HANDOFF_STAGE or state['paused']:
             total_eta=None
         for j in jobs:
-            j['etaSeconds']=estimates.get(j['id'])
             if j['id'] in counts:
                 j['queuePosition'], j['queueTotal'] = counts[j['id']]
+            if state['paused'] and j['status']=='pending':
+                j.update(current_node='Queue paused', etaSeconds=None)
+                continue
+            j['etaSeconds']=estimates.get(j['id'])
             if j['id']==ACTIVE and TRACKER and j['status'] not in ('complete','cancelled','error'):
                 if j['id'] in HANDOFF_STAGE:
                     j['current_node']=HANDOFF_STAGE[j['id']]
                     j['etaSeconds']=None
                 else:
                     j['progress'],j['current_node']=TRACKER.sample()
-        return web.json_response(dict(protocol=20,build='0.1.0-beta.172',jobs=jobs, active=ACTIVE, preview=bool(PREVIEW), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),queueEtaSeconds=total_eta))
+        visible = ACTIVE
+        if state['paused'] and ACTIVE and not DB.execute(
+                "SELECT 1 FROM jobs WHERE id=? AND status IN ('submitting','running','cancelling')", (ACTIVE,)).fetchone():
+            visible = None
+        return web.json_response(dict(protocol=21,build='0.1.0-beta.173',jobs=jobs, active=visible,
+            preview=bool(PREVIEW and visible), previewRevision=PREVIEW_REV,ownedComfy=bool(OWNED),
+            queueControl=state,queueEtaSeconds=total_eta))
     if path.startswith('preview/'):
         job=str(uuid.UUID(path[8:]))
         after=int(request.query.get('after','-1'))

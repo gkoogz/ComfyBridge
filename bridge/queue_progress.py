@@ -8,7 +8,53 @@ import uuid
 LIVE_JOBS = "status IN ('pending','submitting','running','cancelling')"
 
 
+def paused(db):
+    return bool(db.execute("SELECT paused FROM queue_control WHERE id=1").fetchone()[0])
+
+
+def control(db):
+    hold, revision, steering = db.execute(
+        "SELECT paused,revision,steering FROM queue_control WHERE id=1").fetchone()
+    waiting = db.execute("SELECT count(*) FROM jobs WHERE status='pending'").fetchone()[0]
+    return dict(paused=bool(hold), revision=revision, waiting=waiting, steering=steering)
+
+
+def set_paused(db, hold, revision, active=None):
+    """An explicit, versioned command, never a toggle or a change to job data."""
+    if type(hold) is not bool or type(revision) is not int:
+        raise ValueError('Expected a queue state and revision.')
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        state = control(db)
+        if state['paused'] == hold:
+            return state
+        if revision != state['revision']:
+            raise ValueError('Queue changed on another device. Refresh before trying again.')
+        target = None
+        if hold:
+            # A granted turn may briefly lose its connection to OpenCode.
+            row = db.execute("""SELECT id FROM jobs WHERE kind='agent'
+                AND status IN ('submitting','running') ORDER BY id IS ? DESC, rowid LIMIT 1""",
+                (active,)).fetchone()
+            target = row[0] if row else None
+        db.execute("""UPDATE queue_control SET paused=?, revision=revision+1,
+            target=?,message=?,steering=? WHERE id=1""",
+            (hold, target, 'msg_'+uuid.uuid4().hex if target else None, 'requested' if target else None))
+        return control(db)
+
+
+def dispatchable(db):
+    # Submitted work still needs history reconciliation, including after a crash.
+    predicate = "status IN ('submitting','running','cancelling')" if paused(db) else LIVE_JOBS
+    return db.execute(f"SELECT * FROM jobs WHERE {predicate} ORDER BY rowid LIMIT 1").fetchone()
+
+
 def prepare(db):
+    with db:
+        db.execute("""CREATE TABLE IF NOT EXISTS queue_control(
+            id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL DEFAULT 0,
+            revision INTEGER NOT NULL DEFAULT 0, target TEXT, message TEXT, steering TEXT)""")
+        db.execute("INSERT OR IGNORE INTO queue_control(id) VALUES(1)")
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='assign_queue_run'").fetchone():
         return
     with db:

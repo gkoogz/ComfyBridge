@@ -27,6 +27,8 @@ atexit.register(logging.shutdown)
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        w.DB.execute('DELETE FROM queue_control')
+        w.prepare(w.DB)
         w.DB.execute('DELETE FROM media'); w.DB.execute('DELETE FROM jobs'); w.DB.commit()
         w.ROOT = Path(TEMP.name)/'comfy'; (w.ROOT/'input/ComfyBridge').mkdir(parents=True, exist_ok=True)
         (w.ROOT/'output/ComfyBridge').mkdir(parents=True, exist_ok=True)
@@ -129,6 +131,103 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             if len(w.rows("SELECT id FROM jobs WHERE status='complete'"))==count:return
             await asyncio.sleep(.02)
         self.fail(w.rows('SELECT status,error FROM jobs'))
+
+    async def set_pause(self, value, revision):
+        return await self.request('queue-pause',dict(paused=value, revision=revision),
+            {'Authorization':'Bearer integration-test-key','X-Bridge-Device':str(uuid.uuid4())})
+
+    async def test_pause_finishes_one_preserves_batch_through_restart(self):
+        from unittest.mock import patch
+        import sqlite3
+        await self.submit(4)
+        original=w.rows('SELECT id, batch, owner, settings, ordinal, total FROM jobs ORDER BY rowid')
+        rendering=asyncio.Event()
+        finish=asyncio.Event()
+        renderer=w.comfy
+        async def delayed(path,data=None):
+            if path=='/prompt':
+                rendering.set()
+                await finish.wait()
+            return await renderer(path,data)
+        with patch.object(w,'comfy',delayed):
+            self.runner=asyncio.create_task(w.run_jobs())
+            await asyncio.wait_for(rendering.wait(),4)
+            response,reply=await self.set_pause(True,0)
+            self.assertEqual(response.status,200)
+            self.assertEqual(reply['queueControl'],dict(paused=True,revision=1,waiting=3,steering=None))
+            finish.set()
+            await self.wait_done(1)
+            self.assertEqual(list(self.accepted),[original[0]['id']])
+            self.runner.cancel()
+            with self.assertRaises(asyncio.CancelledError):await self.runner
+            self.runner=None
+        with sqlite3.connect(Path(TEMP.name)/'library.sqlite') as reopened:
+            w.prepare(reopened)
+            self.assertTrue(w.paused(reopened))
+            self.assertIsNone(w.dispatchable(reopened))
+        self.assertEqual(original,w.rows('SELECT id, batch, owner, settings, ordinal, total FROM jobs ORDER BY rowid'))
+        await self.submit()
+        _,status=await self.request('status')
+        self.assertEqual(status['queueControl']['waiting'],4)
+        self.assertIsNone(status['active'])
+        self.assertTrue(all(job['current_node']=='Queue paused' for job in status['jobs'] if job['status']=='pending'))
+        self.assertFalse(any(path in ('/interrupt','/queue') and data for path,data in self.calls))
+        self.assertEqual((await self.set_pause(False,0))[0].status,400)
+        self.assertEqual((await self.set_pause(False,1))[0].status,200)
+        self.runner=asyncio.create_task(w.run_jobs())
+        await self.wait_recovered(5)
+        self.assertEqual(list(self.accepted),[j['id'] for j in w.rows('SELECT id FROM jobs ORDER BY rowid')])
+
+    async def test_pause_during_renderer_setup_prevents_submission(self):
+        from unittest.mock import patch
+        await self.submit(2)
+        checked=asyncio.Event()
+        async def prepare_renderer():
+            w.set_paused(w.DB,True,0,w.ACTIVE)
+            checked.set()
+        with patch.object(w,'ensure_comfy',prepare_renderer):
+            self.runner=asyncio.create_task(w.run_jobs())
+            await asyncio.wait_for(checked.wait(),3)
+            await asyncio.sleep(.05)
+            self.assertFalse(self.accepted)
+            self.assertEqual(w.control(w.DB)['waiting'],2)
+            self.assertIsNone(w.ACTIVE)
+            self.assertEqual((await self.set_pause(True,0))[1]['queueControl']['revision'],1)
+        await self.set_pause(False,1)
+        await self.wait_recovered(2)
+
+    async def test_paused_video_finishes_before_following_image(self):
+        video=dict(copy.deepcopy(w.CATALOG['defaults']['video']),upload=None,
+                   width=512,height=768,sound=False,positive='A blue ceramic sphere')
+        w.CATALOG['loras'].extend(l['name'] for l in video['loras'])
+        response,_=await self.request('generate',dict(kind='video',settings=video,count=1,requestId=str(uuid.uuid4())))
+        self.assertEqual(response.status,200)
+        await self.submit()
+        renderer=w.comfy
+        async def pause_after_submit(path,data=None):
+            reply=await renderer(path,data)
+            if path=='/prompt':
+                w.set_paused(w.DB,True,0,w.ACTIVE)
+            return reply
+        w.comfy=pause_after_submit
+        self.runner=asyncio.create_task(w.run_jobs())
+        await self.wait_recovered(1)
+        self.assertEqual([r['status'] for r in w.rows('SELECT status FROM jobs ORDER BY rowid')],['complete','pending'])
+        self.assertEqual(w.control(w.DB)['waiting'],1)
+        self.assertEqual(len(self.accepted),1)
+
+    async def test_pause_empty_and_authenticated(self):
+        bad=await self.client.post('/api/queue-pause',json=dict(paused=True,revision=0),
+                                   headers={'Authorization':'Bearer integration-test-key'})
+        self.assertEqual(bad.status,403)
+        self.assertEqual((await self.set_pause('false',0))[0].status,400)
+        await self.set_pause(True,0)
+        await self.submit(2)
+        _,snapshot=await self.request('monitor')
+        self.assertEqual(snapshot['queueControl']['waiting'],2)
+        self.assertIsNone(w.dispatchable(w.DB))
+        await self.set_pause(False,1)
+        self.assertEqual(w.dispatchable(w.DB)['status'],'pending')
 
     async def test_image_agent_video_share_one_worker(self):
         from unittest.mock import AsyncMock, patch

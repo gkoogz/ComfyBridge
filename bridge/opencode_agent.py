@@ -12,7 +12,9 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 import aiohttp
-from queue_progress import LIVE_JOBS
+from queue_progress import LIVE_JOBS, paused
+
+PAUSE_STEER = 'Halt your task, nondestructively if you need a few moments. User might resume soon.'
 
 SERVICE = Path.home()/'.local/state/opencode/service.json'
 LOCAL = Path(os.getenv('LOCALAPPDATA', Path.home()))
@@ -565,6 +567,8 @@ class AgentQueue:
         return dict(decision='wait')
 
     def choose(self, first):
+        if first['kind'] != 'agent' or paused(self.db):
+            return first  # Never grant a waiting native family ahead of a paused queue.
         # The native queue may already own the next family. Never wait for a
         # second session that is itself blocked behind the first native hook.
         if self.recovered_job and first['status'] == 'pending':
@@ -573,7 +577,7 @@ class AgentQueue:
                 first = previous
             else:
                 self.recovered_job = None
-        if first['kind'] != 'agent' or first['id'] in self.admitted or first['status'] == 'cancelling':
+        if first['id'] in self.admitted or first['status'] == 'cancelling':
             return first
         rows = self.live()
         for row in rows:
@@ -655,6 +659,39 @@ class AgentQueue:
             self.waiting.pop(job, None)
             self.admitted.discard(job)
 
+    async def steer_pause(self, job, session, root):
+        """Leave the current grant intact so the agent can finish safe cleanup."""
+        def request():
+            return self.db.execute("""SELECT message FROM queue_control WHERE paused=1
+                AND target=? AND steering='requested'""", (job,)).fetchone()
+        pending = request()
+        if not pending:
+            return
+        message = pending[0]
+        try:
+            active = await self.service.call('session/active')
+            target = session if session in active else root if root in active else None
+            if target is None:
+                for child in active:
+                    if await self.service.root(child) == root:
+                        target = child
+                        break
+            if target is None:
+                return  # A tool might still be running in the background.
+            current = request()
+            if not current or current[0] != message or self.status(job) != 'running':
+                return
+            await self.service.call('session/'+ident(target,'ses')+'/prompt',
+                                    dict(id=message, text=PAUSE_STEER, delivery='steer'))
+            result = 'sent'
+        except WAIT:
+            # Retry a lost acknowledgement with exactly the same OpenCode message ID.
+            return
+        except (ValueError, TypeError, KeyError):
+            result = 'failed'
+        with self.db:
+            self.db.execute("UPDATE queue_control SET steering=? WHERE message=?", (result,message))
+
     async def run(self, row, release):
         job = row['id']
         s = json.loads(row['settings'])
@@ -673,7 +710,7 @@ class AgentQueue:
             if not await release():
                 await asyncio.sleep(1)
                 return
-            if self.status(job) != 'pending':
+            if self.status(job) != 'pending' or paused(self.db):
                 return
             self.set(job, status='submitting', current_node='Starting OpenCode')
         self.grant = job
@@ -703,6 +740,8 @@ class AgentQueue:
                         return
                 if self.choose(dict(row, status=status))['id'] != job:
                     return
+                if status == 'running':
+                    await self.steer_pause(job, sid, root)
                 try:
                     busy = await self.service.running(root)
                     if not busy and s.get('message'):

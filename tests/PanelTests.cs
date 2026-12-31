@@ -156,6 +156,11 @@ partial class Bridge {
             window.Bounds=initial;window.EnableGrip(false);
             int pct;var j=new Dictionary<string,object>{{"id","test"},{"kind","image"},{"ordinal",1},{"total",1},{"queuePosition",2},{"queueTotal",4},{"progress",0.47},{"status","running"},{"current_node","Sample image · 12/32"}};
             var st=new Dictionary<string,object>{{"active","test"},{"jobs",new object[]{j}},{"elapsed","2:17"}};
+            app.PaintPause(new Dictionary<string,object>{{"paused",true},{"revision",1},{"waiting",22}});
+            Check(app.pauseQueue.Text=="Resume 22"&&app.pauseQueue.BackColor==Amber,"paused queue shows the waiting count");
+            Check(app.pauseQueue.Left>=app.jobText.Right&&app.pauseQueue.Right<=app.pauseQueue.Parent.Width,"pause control fits next to progress");
+            app.PaintPause(new Dictionary<string,object>{{"paused",false},{"revision",2},{"waiting",22}});
+            Check(app.pauseQueue.Text=="Pause","running queue can pause");
             app.jobText.Text=JobSummary(st,out pct);app.bar.Value=pct;
             Check(app.jobText.Text.Contains("Queue 2/4")&&pct==47&&app.jobText.Text.Contains("running  2:17"),"shared queue progress and elapsed time");
             if(args.Length==1){using(var bmp=new Bitmap(app.monitor.Width,app.monitor.Height)){app.monitor.DrawToBitmap(bmp,new Rectangle(0,0,bmp.Width,bmp.Height));bmp.Save(args[0]);}}

@@ -26,6 +26,13 @@ class QueueTests(unittest.TestCase):
                         (name,kind,json.dumps(dict(model=model))))
         self.db.commit()
 
+    def test_paused_queue_does_not_pin_models(self):
+        self.enqueue('two','A')
+        self.db.execute('CREATE TABLE queue_control(paused INTEGER)')
+        self.db.execute('INSERT INTO queue_control VALUES(1)')
+        self.db.commit()
+        self.assertFalse(warm.same_next(self.path,'one'))
+
     def test_only_next_live_job_and_no_writes(self):
         self.assertFalse(warm.same_next(self.path, 'one'))
         self.enqueue('two','B')

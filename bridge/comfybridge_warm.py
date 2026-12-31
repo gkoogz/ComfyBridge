@@ -23,6 +23,9 @@ def same_next(db_path, job):
     """Look again at completion so requests submitted during sampling count too."""
     try:
         with closing(sqlite3.connect(db_path.as_uri()+'?mode=ro', uri=True, timeout=.05)) as db:
+            if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='queue_control'").fetchone()
+                    and db.execute("SELECT 1 FROM queue_control WHERE paused=1").fetchone()):
+                return False
             rows = db.execute("""SELECT id, kind, status, settings FROM jobs
                 WHERE status IN ('pending','running','submitting','cancelling')
                 ORDER BY rowid LIMIT 2""").fetchall()

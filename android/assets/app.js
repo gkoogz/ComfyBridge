@@ -157,7 +157,7 @@ let editPair=false,pairAddress=null,bridgeError="";
 let wanted=false,epoch=0,probing=false,nextProbe=0,misses=0,catalogLoading=false,retryCatalogAt=0,workerBuild='',serviceNote='',pollNote='';
 function notice(){const el=$('#linkNotice'),n=library.filter(j=>['missing','changed'].includes(j.warning)).length;const review=n?n+' PC file(s) changed or disappeared. Open Library to review your protected phone copies.':'';el.textContent=[wanted&&!connected?(window.Desktop?'Reconnecting to the local bridge. ':'Reconnecting to your PC. ')+bridgeError+' Accepted jobs continue on the PC.':connected?(/after the previous worker goes idle/i.test(serviceNote+' '+pollNote)?'PC connected. The Windows bridge is updating; retrying automatically.':[serviceNote,pollNote].filter(Boolean).join(' ')):'',page==='library'?'':review].filter(Boolean).join(' ');el.hidden=!el.textContent;}
 function clearSession(){leaveLivePreview();imagePreviewProtocol=false;
- queueProtocol=0;rollingSkip=false;rollingStopAll=false;queueEtaSeconds=null;jobs=[];active=null;queueHistory=[];historyFailure='';phoneSubmission=null;queueReceipts.clear();
+ queueControl=null;queueProtocol=0;rollingSkip=false;rollingStopAll=false;queueEtaSeconds=null;jobs=[];active=null;queueHistory=[];historyFailure='';phoneSubmission=null;queueReceipts.clear();
  ++epoch;profileReady=false;clearTimeout(profileTimer);wanted=false;misses=0;nextProbe=0;catalogLoading=false;retryCatalogAt=0;workerBuild='';serviceNote=pollNote=bridgeError='';connection(false);notice();
 }
 async function loadCatalog(){
@@ -861,8 +861,9 @@ async function poll(){
  const metrics=dashboard?api('metrics').then(m=>{if(current())showMetrics(m);}).catch(e=>{metricsError='PC telemetry unavailable: '+e.message;}):null;
  try{
   if(dashboard||['image','video'].includes(view)){const [status,latest]=await Promise.all([api('status'),window.Desktop?api('library'):null]);if(!current())return;
-   if(status){
+   if(status&&Array.isArray(status.jobs)){
     const build=status.build||String(status.protocol);if(workerBuild&&workerBuild!==build){catalog=null;loadCatalog();}workerBuild=build;
+    acceptQueueControl(status.queueControl);
     jobs=status.jobs;active=status.active;previewAvailable=status.preview;queueProtocol=status.protocol;imagePreviewProtocol=queueProtocol>=7;queueEtaSeconds=status.queueEtaSeconds??null;
     if(dashboard)updateBridgeActivity();
     await refreshHistory();if(!current())return;
@@ -891,13 +892,15 @@ function showMetrics(m){
 function updateProgress(){if(!$('#play'))return;
  const {pending:pendingJobs,job:j,running,pct,label}=queueProgress();
  const mine=pendingJobs.find(job=>job.kind===page&&job.owner===info().device);
- $('#playLabel').textContent=pendingJobs.length?'Add to queue':'Generate';$('#play').disabled=submitting;$('#batchButton').disabled=submitting;$('#stopBatch').hidden=!mine;$('#stopBatch').onclick=()=>mine&&stopBatch(mine.batch);
- $('#runSpinner').hidden=!submitting&&!j;$('#progressRow').hidden=!j;
+ $('#playLabel').textContent=pendingJobs.length||queueControl?.paused?'Add to queue':'Generate';$('#play').disabled=submitting;$('#batchButton').disabled=submitting;$('#stopBatch').hidden=!mine;$('#stopBatch').onclick=()=>mine&&stopBatch(mine.batch);
+ $('#runSpinner').hidden=!submitting&&(!j||queueControl?.paused&&!running);
+ $('#progressRow').hidden=!j;$('#progressRow').classList.toggle('queueHeld',!!queueControl?.paused);
+ $('#jobMessage').classList.toggle('queueHeld',!!queueControl?.paused);
  renderQueue($('#generatorQueue'));
  if(j){
   $('#progressFill').style.width=pct+'%';
   $('#progressText').textContent=label;
-  $('#jobMessage').textContent=(j.kind===page?'':j.kind+' · ')+(j.current_node||(running?'Preparing workflow':'Waiting in PC queue'));
+  $('#jobMessage').textContent=queueControl?.paused?'':(j.kind===page?'':j.kind+' · ')+(j.current_node||(running?'Preparing workflow':'Waiting in PC queue'));
   const timer=document.createElement('span');timer.id='generatorTimer';
   timer.textContent=queueTiming();$('#jobMessage').append(' ',timer);
   const mini=$('#livePreview');
@@ -909,6 +912,7 @@ function updateProgress(){if(!$('#play'))return;
   }
   $('#batchLabel').textContent=j.total>1?j.total+' in batch':'Single generation';
  }
+ else if(queueControl?.paused)$('#jobMessage').textContent='Queue paused · New jobs will wait';
  else{const last=jobs.find(j=>j.kind===page);$('#jobMessage').textContent=last?.status==='complete'?'Generation complete':last?.status==='error'?'Generation failed — details below':'';if(last?.status==='error')$('#genError').innerHTML='<div class="errorbox">'+esc(last.error)+'</div>';}
  if(['image','video'].includes(page)){
   followActiveGeneration();

@@ -78,6 +78,50 @@ async function syncSettings(){
 let queueHistory=[],historyOffset=0,historyFailure='';
 const queueReceipts=new Map();
 let queueProtocol=0,rollingSkip=false,rollingStopAll=false,bridgeCommand=null,queueEtaSeconds=null;
+let queueControl=null;
+function acceptQueueControl(value){
+ if(!value||!queueControl||value.revision>=queueControl.revision)queueControl=value||null;
+}
+function pauseHint(job){
+ if(!queueControl?.paused)return '';
+ if(!job||job.status==='pending')return 'Queue paused';
+ if(job.kind==='agent'){
+  if(queueControl.steering==='failed')return 'Queue paused · Could not reach Agent';
+  return queueControl.steering==='sent'?'Queue paused · Halt request sent':'Queue paused · Requesting Agent halt…';
+ }
+ return 'Pausing after this '+job.kind;
+}
+function paintQueueControls(){
+ const hold=!!queueControl?.paused;
+ for(const b of $$('.queuePause')){
+  b.hidden=!queueControl;
+  b.disabled=!connected||!queueProtocol||!!bridgeCommand;
+  b.setAttribute('aria-pressed',String(hold));
+  const label=hold?'Resume '+queueControl.waiting:'Pause';
+  b.setAttribute('aria-label',hold?'Resume PC queue, '+queueControl.waiting+' waiting':'Pause PC queue');
+  b.title=hold?'Resume waiting jobs':'Finish the current render, ask a running Agent to halt and hold waiting jobs';
+  if(b.textContent!==label)b.textContent=label;
+  b.closest('.historyCard').classList.toggle('queueHeld',hold);
+ }
+}
+async function changeQueuePause(){
+ if(!connected||!queueControl||bridgeCommand)return;
+ const session=epoch,paused=!queueControl.paused,revision=queueControl.revision;
+ bridgeCommand='queue-pause';paintQueueControls();if(dashboardVisible())updateBridgeActivity();
+ try{
+  const result=await api('queue-pause',{paused,revision});
+  if(session!==epoch)return;
+  acceptQueueControl(result.queueControl);
+  toast(queueControl.paused?pauseHint(queueProgress().job):'Queue resumed');
+ }catch(e){if(session===epoch)toast(e.message);}
+ finally{
+  bridgeCommand=null;
+  if(session===epoch){
+   paintQueueControls();if(dashboardVisible())updateBridgeActivity();if($('#play'))updateProgress();
+   await poll();
+  }
+ }
+}
 const liveStatus=s=>['running','pending','cancelling','submitting'].includes(s);
 function clockText(seconds){
  seconds=Math.max(0,Math.floor(seconds));
@@ -98,7 +142,8 @@ function etaText(seconds){
 }
 function queueTiming(){
  if(!connected)return '';
- const job=queueProgress().job;if(!job)return '';
+ const {job,running}=queueProgress();if(!job||queueControl?.paused&&!running)return '';
+ if(queueControl?.paused)return pauseHint(job);
  const spent=elapsed(queueHistory.find(j=>j.id===job.id));
  return (spent?'Elapsed '+spent:'Waiting')+(queueProtocol>=17||rollingStopAll?' · Total ETA '+etaText(queueEtaSeconds):'');
 }
@@ -126,7 +171,11 @@ function submissionQueueRow(job){
   (job.sending?'Sending to PC…':'Awaiting confirmation · tap Generate to retry')+'</small></div>'+
   (job.sending?'<i class="spinner jobSpinner" aria-hidden="true"></i>':'')+'</div>';
 }
+function queueStatusText(job){
+ return queueControl?.paused&&job.status==='pending'?'Paused':job.status;
+}
 function queueIndicator(job){
+ if(queueControl?.paused&&job.status==='pending')return '<span class="queueWait" aria-hidden="true"></span>';
  return job.id===active&&job.status!=='pending'?'<i class="spinner jobSpinner" aria-hidden="true"></i>':'<span class="jobWaiting">'+waitingDots+'</span>';
 }
 // This is display order only. queueProgress still targets the head of the execution queue.
@@ -154,7 +203,7 @@ function foldedQueue(){
  if(!pending.length&&!local.length)return {hint:history,content:'<small>Nothing in queue</small>'};
  return '<div class="foldQueueRows">'+local.map(submissionQueueRow).join('')+pending.map(j=>'<div class="queueJob">'+
   queuePlaceholder(j,imagePreviewProtocol&&j.id===active)+'<div class="jobInfo"><b>'+esc(j.kind)+
-  '</b><small>'+esc(j.status)+' <span class="jobElapsed" data-clock="'+esc(j.id)+'"></span></small></div>'+
+  '</b><small>'+esc(queueStatusText(j))+' <span class="jobElapsed" data-clock="'+esc(j.id)+'"></span></small></div>'+
   queueIndicator(j)+'</div>').join('')+'</div><small class="foldQueueCount">'+esc(history)+'</small>';
 }
 function renderQueue(box=$('#queueList'),offline=false){
@@ -163,8 +212,8 @@ function renderQueue(box=$('#queueList'),offline=false){
  const items=[...pending,...finished];
  const local=localSubmissionRows(items);
  const frameId=imagePreviewProtocol&&!offline?active:null;
- const key=JSON.stringify([offline,active,frameId,local.map(j=>[j.requestId,j.sending]),items.map(j=>[j.id,j.status,j.media,j.media&&media(j.media,true),j.ended,j.checkpointAvailable])]);
- watchFrames();
+ const key=JSON.stringify([offline,active,frameId,queueControl?.paused,local.map(j=>[j.requestId,j.sending]),items.map(j=>[j.id,j.status,j.media,j.media&&media(j.media,true),j.ended,j.checkpointAvailable])]);
+ watchFrames();paintQueueControls();
  if(box.dataset.version===key&&box.dataset.failure===historyFailure){$('.historyCard',box)?.refreshFoldSummary?.();if(frameId)paintFrame(frameId);updateTimers();return;}
  if(box.dataset.touching==='1'){updateTimers();return;}
  if(!$('.queueRows',box)){
@@ -178,6 +227,12 @@ function renderQueue(box=$('#queueList'),offline=false){
    $('#bridgeCommands').onclick=e=>e.stopPropagation();
    head.insertAdjacentHTML('afterend',bridgeActivityMarkup());
   }
+  const button=document.createElement('button');
+  button.className='queuePause';button.dataset.pinned='';button.type='button';
+  button.onclick=e=>{e.stopPropagation();changeQueuePause();};
+  const head=$('.foldHead',box);
+  head.insertBefore(button,$('#bridgeCommands',head));
+  paintQueueControls();
   const rows=$('.queueRows',box);
   rows.addEventListener('touchstart',()=>{box.dataset.touching='1';},{passive:true});
   const ended=e=>{
@@ -196,7 +251,7 @@ function renderQueue(box=$('#queueList'),offline=false){
   const active=liveStatus(j.status),label={complete:'Success',cancelled:'Aborted',error:'Fail'}[j.status]||j.status;
   const cover=j.media&&media(j.media,true);
   return '<div class="queueJob">'+(j.media?'<button class="jobThumb" data-output="'+j.media+'" aria-label="Open result in Library">'+(cover?'<img src="'+cover+'" loading="lazy" alt="">':'▦')+'</button>':queuePlaceholder(j,active&&j.id===frameId))+
-   '<div class="jobInfo"><b>'+esc(j.kind)+' <small>'+new Date(j.created*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'</small></b><small>'+esc(active?j.status:'Finished')+' <span class="jobElapsed" data-clock="'+j.id+'"></span></small></div>'+
+   '<div class="jobInfo"><b>'+esc(j.kind)+' <small>'+new Date(j.created*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'</small></b><small>'+esc(active?queueStatusText(j):'Finished')+' <span class="jobElapsed" data-clock="'+j.id+'"></span></small></div>'+
    (active?queueIndicator(j):'')+
    (active&&(window.Desktop||j.owner===info().device)?'<button data-cancel="'+j.batch+'" data-kind="'+esc(j.kind)+'">'+(j.kind==='agent'?'Cancel':'Cancel batch')+'</button>':'<small class="outcome '+esc(j.status)+'">'+esc(label)+'</small>')+
    (j.checkpointAvailable?'<button data-resume-checkpoint="'+j.id+'">Resume saved video</button>':'')+
@@ -272,11 +327,11 @@ async function refreshHistory(){
 function queueProgress(){
  const pending=jobs.filter(j=>liveStatus(j.status)).sort((a,b)=>
   (a.queuePosition??0)-(b.queuePosition??0)||a.created-b.created||a.ordinal-b.ordinal);
- const job=pending.find(j=>j.id===active)||pending[0];
- const running=!!job&&job.id===active;
+ const job=pending.find(j=>j.id===active)||pending.find(j=>j.status!=='pending')||pending[0];
+ const running=!!job&&(job.id===active||queueControl?.paused&&job.status!=='pending')&&!(queueControl?.paused&&job.status==='pending');
  const pct=running?Math.max(0,Math.min(99,Math.round(job.progress*100))):0;
- const label=job?'Queue '+(job.queuePosition??job.ordinal)+'/'+(job.queueTotal??job.total)+' · '+(running?job.kind==='agent'?'Agent':pct+'%':'Queued')+
-  (queueProtocol>=17||rollingStopAll?' · ETA '+etaText(job.etaSeconds):''):'Queue empty';
+ const label=queueControl?.paused&&!running?'Queue paused · '+queueControl.waiting+' waiting':job?'Queue '+(job.queuePosition??job.ordinal)+'/'+(job.queueTotal??job.total)+' · '+(running?job.kind==='agent'?'Agent':pct+'%':'Queued')+
+  (!queueControl?.paused&&(queueProtocol>=17||rollingStopAll)?' · ETA '+etaText(job.etaSeconds):''):'Queue empty';
  return {pending,job,running,pct,label};
 }
 function bridgeActivityMarkup(){
@@ -290,7 +345,8 @@ function updateBridgeActivity(error=false){
  const {job,running,pct,label}=queueProgress(),bar=$('.progress',panel);
  const value=ready?pct:0;
  queue.classList.toggle('hasJob',!!(connected&&job));
- panel.hidden=!connected||ready&&!job;
+ panel.hidden=!connected||ready&&!job&&!queueControl?.paused;
+ panel.classList.toggle('queueHeld',!!queueControl?.paused);
  // Reuse the decoded frame stream shared by Latest Result and the queue rows.
  const preview=$('#bridgePreview'),live=ready&&running&&job.kind!=='agent'?job:null;
  const previewKey=live?live.id+':'+imagePreviewProtocol:'';
@@ -303,7 +359,7 @@ function updateBridgeActivity(error=false){
  $('i',bar).style.width=value+'%';bar.setAttribute('aria-valuenow',value);
  $('span',bar).textContent=!connected?'Disconnected':error?'Queue status unavailable':!ready?'Checking queue…':label;
  const mine=!!(ready&&job&&(window.Desktop||job.owner===info().device));
- $('#bridgeStage').textContent=ready&&job?
+ $('#bridgeStage').textContent=ready&&job&&(!queueControl?.paused||running)?
   [job.kind,job.current_node||(running?'Preparing workflow':'Waiting in queue'),mine?'':job.kind==='agent'?'OpenCode':'Other phone'].filter(Boolean).join(' · '):'';
  const controls=$('#bridgeCommands');
  // A gesture started on a finished job must not click its successor's controls.

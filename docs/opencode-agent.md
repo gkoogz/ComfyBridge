@@ -8,6 +8,12 @@ On linked PCs the Windows tray checks the authenticated OpenCode active-session 
 
 The Agent indicator uses the cached service checks carried by the normal bridge ping. Open the meter or tray menu for separate states. Green means the endpoints responded, amber means checking or starting, and red means attention is needed. Occupied ports, timeouts and rejected credentials do not trigger destructive restarts. Failed launches retry at 30-second intervals. Unlink Agent to disable this supervision.
 
+## Pausing PC Queue
+
+Pause applies to the shared PC queue from a paired device or Windows Studio. The worker commits the switch in SQLite separately from the jobs. Waiting requests, including new submissions, keep their IDs, inputs, order and settings. A submitted image or video finishes, even in the middle of a batch. The worker still reconciles any outstanding ComfyUI submission after a restart.
+
+For a running Agent, Pause requests a safe stop with one standard steer message. It keeps the current turn's GPU access while the agent finishes its work. Delivery uses a saved OpenCode message ID so an acknowledgement lost in transit can be retried. The agent decides how to respond. Resume shows the number of waiting jobs and releases those jobs only. To continue a halted turn, open its original chat and send a follow-up. Stop and Skip remain separate cancellation actions.
+
 ## Working in Agent
 
 Open **Automations** to fill the main pane with schedules. A clock marks linked sessions. The archive button beside a session moves it out of the main list. Use the same control in Archive to restore it.
